@@ -3,7 +3,18 @@
 论文精读站：每篇论文一页**逐节精读**。从动机讲起，先把前置知识讲清楚，再按原文章节逐节讲方法、实验和局限。每页都配图：许可证允许时用原文配图，否则用自己画的示意图。
 纯静态 HTML，无构建步骤；为人阅读，也为 agent 扩展（见 [AGENTS.md](AGENTS.md)）。
 
-在线阅读：https://suckl.github.io/research-atlas/
+在线阅读（本 fork 的 `update` 分支）：https://xinzhuwang-wxz.github.io/research-atlas/
+
+上游原版：https://suckl.github.io/research-atlas/
+
+## 本分支与维护方式
+
+这是 `xinzhuwang-wxz/research-atlas` 的 `update` 分支，内容为上游原版叠加本仓库的技能与测试文章。
+
+- `main`：上游原版快照，用于阅读原内容和同步上游。
+- `update`：当前维护版本；新增论文、精读技能和页面改动都在这里提交，GitHub Pages 从这个分支发布。
+
+写、重写或验收论文精读时，使用库内 [research-atlas-skill](.agents/skills/research-atlas-skill/SKILL.md)。测试分类与验收说明见[测试分类总览](papers/overview-test.html)。
 
 ## 论文书架
 
@@ -162,7 +173,7 @@ python scripts/serve.py
 ## 扩展
 
 - **元数据**：只写在 `registry.js` 一处，包括类别 / 路线、论文节点和边。书架、总览页的演化图、时间线和对比表都由它生成。
-- **新精读页**：按 AGENTS.md 里“论文精读页（固定做法）”的步骤，从 `templates/reading-page.html` 复制。
+- **新精读页**：先按 AGENTS.md 的入口加载 `research-atlas-skill`，再由技能串联原文阅读、模板、质量审查和浏览器验收。
 - **引用数**：运行 `python scripts/fetch_metrics.py` 刷新。
 - **提交前**：运行 `python scripts/check.py`，必须 0 错误。它检查 registry、链接、精读页文件、组件说明配对和 widget 脚本加载。
 
@@ -170,6 +181,7 @@ python scripts/serve.py
 
 ```
 index.html  registry.js  AGENTS.md  404.html
+.agents/skills/research-atlas-skill/  库内精读写作与验收技能
 papers/<slug>.html  papers/overview-<track>.html  papers/<slug>/fig/  papers/metrics.js
 assets/css/atlas.css  assets/js/{atlas,papers}.js  assets/js/widgets/*.js
 templates/{reading-page,overview-page,model-page}.html
