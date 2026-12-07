@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xPos Test：长度外推、注意力分辨率与分块因果注意力</title>
+<meta name="description" content="xPos / LeX Transformer 新论文精读：位置设计原则、attention resolution、旋转加指数衰减、BCA、完整实验口径与消融。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="test" data-node="test-xpos">
+<header id="site-header"></header>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 测试分类 · 新论文写作</div>
+  <h1>xPos Test：怎样让短文本训练的模型读懂更长输入</h1>
+  <p class="en-title" lang="en">A Length-Extrapolatable Transformer</p>
+  <div class="paper-authors" lang="en">Yutao Sun, Li Dong, Barun Patra, Shuming Ma, Shaohan Huang, Alon Benhaim, Vishrav Chaudhary, Xia Song, Furu Wei</div>
+  <div class="paper-affil">全部作者单位按原论文列为 Microsoft。</div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2212.10554" target="_blank" rel="noopener">arXiv 2212.10554 ↗</a><a class="pill" href="https://aclanthology.org/2023.acl-long.816/" target="_blank" rel="noopener">ACL 2023 ↗</a><a class="pill" href="https://github.com/microsoft/torchscale" target="_blank" rel="noopener">Code: TorchScale ↗</a></div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note">本页是没有同题站内原作的新写作测试；Test 仅用于区分页面。阅读状态与收藏只保存在你的浏览器里。</p>
+</div>
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">本页按原论文展开 LeX Transformer：xPos 改变位置编码，BCA 改变推理时的注意力范围。两者必须分开理解，实验也必须区分是否使用 BCA。图均为本站自绘，本站计算标“推算”。</p>
+<div id="notes-body">
+<section class="note">
+<h3 id="n-0">0 导读：长度外推不是“公式能算到更远”</h3>
+<p>固定正弦或 RoPE 都能对任意位置生成数值，可学习位置表却会在训练长度之外缺项；但“能计算”并不等于模型在新长度上仍然可靠。本文把目标明确为：训练只看较短文本，推理直接使用更长文本，并希望更长上下文带来更低困惑度，而不是仅仅避免崩溃。</p>
+<p>作者提出两项互补设计。xPos 在 RoPE 的旋转上增加逐维指数衰减，使不同频率的长距离响应更稳定；块式因果注意力（BCA）在推理时限制每个 query 可见的历史块，控制位置分布。作者另定义 attention resolution，试图量化模型区分不同相对位置的能力。</p>
+<p>论文结果中，LeX 在 1024 长度训练，在 2048、4096 上继续降低困惑度；但主表的长文本结果使用了 BCA，消融又显示 xPos 单独在 4096 上会退化。因此最准确的结论不是“xPos 单独解决外推”，而是“位置编码和推理掩码共同构成这套方案”。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#abstract1" target="_blank" rel="noopener">英文原文·摘要 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-1">1 引言：位置建模要同时满足哪些要求（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么只讨论“绝对还是相对位置”不够？一个位置方案还需要兼顾顺序、平移、长度和实际效果中的哪些关系？</div>
+<p>作者先要求模型对顺序敏感，否则输入打乱后含义无法区分；再要求合适的相对位置结构，使整体平移不应无谓改变表示；最后要求超出训练长度时仍能使用。最后一条最昂贵，因为为每个可能的新长度重新预训练通常不可接受。</p>
+<p>已有方法各自只解决一部分。可学习绝对位置在表外没有现成向量；RoPE 有相对位置结构，但直接外推会退化；ALiBi 用距离惩罚提高外推，却在论文的短文本比较中略逊于 RoPE。作者由此提出 xPos，并把 BCA 作为推理时的第二项机制。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>论文表 1 用勾号概括各方法，是作者的设计总结，不是统一基准结果。是否真的外推仍要看后面的困惑度、BCA 设置和消融，而不是看勾号数量。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S1" target="_blank" rel="noopener">英文原文 §1 与表 1 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-2">2 设计原则：顺序敏感、平移不变与长度外推（原文 §2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“顺序敏感”和“平移不变”看起来相反，怎样同时成立？为什么正弦绝对位置虽含旋转结构，仍不等于 RoPE 的相对位置效果？</div>
+<p>顺序敏感写成 \(f(P_\pi X)\ne P_\pi f(X)\)：换序不应只让输出原样换序，而应让内容关系也发生变化。平移要求则针对在序列前后增加相同无效内容的情况，希望有效部分的相对关系不因此被重写。前者要求模型使用位置，后者要求它不过度依赖绝对编号。</p>
+<p>原始正弦编码的 \(PE_{pos+k}\) 确实能写成 \(PE_{pos}\) 的线性函数，但它先与词嵌入相加再做 Q/K 投影，点积展开成内容—内容、内容—位置、位置—内容和位置—位置四项。相对关系因此被混合在展开项里。RoPE 则把位置旋转分别施加到 Q/K，使点积直接保留位置差。</p>
+<p>长度外推又是第三个问题。可学习位置表缺少新位置；许多相对位置方法在更长输入上困惑度也会迅速增加。作者认为理想方案不只是“不爆炸”，还应能利用更多上下文继续改善预测，这就引出后面的分辨率和 BCA。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>三项原则不是逻辑上的充分条件，也不能保证训练后一定获得这些行为。它们是作者用来组织设计的启发式要求。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S2" target="_blank" rel="noopener">英文原文 §2 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-3">3 Attention Resolution：怎样量化“分得清距离”（原文 §3.1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果相对距离越远，平均注意力分数应当降低，怎样把这种单调性和分布形状合成一个可测量的数？</div>
+<p>令 \(s[n]\) 表示相对距离为 \(n\) 时的注意力分数期望。论文定义：</p>
+<div class="formula">$$R(s)=\sum_{i=0}^{N}\frac{e^{s[i]}(e^{s[i]}-e^{s[i+1]})}{(\sum_{i=0}^{N}e^{s[i]})^2}.$$</div>
+<p>当 \(s[i]>s[i+1]\) 时，相应项为正；指数权重让高分位置对结果影响更大。它不是单纯的单调性检查，因为还乘了 softmax 分布中的权重。作者希望用它比较不同位置编码和掩码对位置的区分能力。</p>
+<p><b>算三个小例子（推算）。</b>对 \(s=[3,2,1,0]\)，忽略最后一项没有后继的贡献，得到 \(R\approx0.302\)；四个分数都为 2 时 \(R=0\)，因为相邻差全为 0；完全反向的 \(s=[0,1,2,3]\) 得到 \(R\approx-0.111\)。所以这个数随单调性增强而增大，但不是概率，也没有 0 到 1 的硬边界。</p>
+<p>实验中还用 \(\hat s[n]=\frac1{N-n}\mathbb E\sum_{i=n}^{N-1}e_{i,i-n}\) 估计每个距离的平均分数，再逐层计算并平均。这使分辨率成为可以从实际注意力矩阵测量的统计量，而不是只看公式曲线。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>分辨率高不自动等于语言建模更好，它是作者提出的中间指标。原论文表 3 的 LeX 在 2048 上达到 1.08，也直接说明它不是归一化概率。原式求和写到最后一个 \(N\) 项时会引用 \(s[N+1]\)，但正文没有定义这个边界值；上面的算例只累加有相邻后继的项，实际复现必须明确这一边界约定。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S3.SS1" target="_blank" rel="noopener">英文原文 §3.1 ↗</a> · <a href="https://arxiv.org/html/2212.10554#S4.SS3" target="_blank" rel="noopener">§4.3 的测量方法 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-4">4 xPos：在旋转上乘一组逐维衰减（原文 §3.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>怎样推广 RoPE，使位置差仍被保留，同时减少高频维度在远距离上的振荡？为什么要按维度选择不同衰减？</div>
+<div class="note-pre"><b>先补一点背景：把二维向量写成复数。</b><p>对第 \(i\) 对维度，乘以 \(e^{in\theta_i}\) 就是旋转 \(n\theta_i\)。若再乘实数 \(\zeta_i^n\)，向量长度也会随位置指数变化。query 用 \(\zeta_i^n\)，key 用 \(\zeta_i^{-n}\)，两者在点积里合成与位置差有关的衰减。</p></div>
+<p>作者先要求平移不变：</p>
+<div class="formula">$$\langle f_q(q,n+r),f_k(k,n)\rangle=\langle f_q(q,r),f_k(k,0)\rangle.$$</div>
+<p>一种直接解是 \(f_q(q,n)=qe^{\lambda n}\)、\(f_k(k,n)=ke^{-\lambda n}\)。令 \(\lambda=\xi+i\theta\)，得到 \(qe^{\xi n+i\theta n}\) 与 \(ke^{-\xi n-i\theta n}\)。当 \(\xi=0\) 就回到 RoPE；非零 \(\xi\) 则给长度增加指数因子。</p>
+<p>为分析不同维度随距离的响应，论文写成：</p>
+<div class="formula">$$g_\zeta[n]=\sum_i\cos(n\theta_i)\zeta_i^n,\qquad \theta_i=10000^{-2i/d}.$$</div>
+<p>RoPE 对应 \(\zeta_i=1\)，不同频率会持续振荡；作者让高频维度的 \(\zeta_i\) 更小，从而压低它们在远距离上的幅度：</p>
+<div class="formula">$$\widetilde\zeta_i=\frac{i/(d/2)+\gamma}{1+\gamma}\in[0,1].$$</div>
+<p>这里 \(i\) 越大，对应频率越低，\(\widetilde\zeta_i\) 越接近 1。作者尝试过数值优化，但发现结果依赖初始化、跨隐藏维不便控制，还要考虑 FP16 在大 \(n\) 下的表示范围，因此最终采用手动选择 \(\gamma\) 的次优方案。这意味着它是受分辨率指标指导的设计，不是解析求出的唯一最优解。</p>
+<p><b>一个最小数值例子（推算）。</b>取单个二维向量 \(q=k=(1,0)\)、\(\theta=0.1\)、\(\zeta=0.9\)，位置差为 1。RoPE 的点积为 \(\cos0.1\approx0.995\)；xPos 的整体衰减约再乘 0.9，得到约 0.896。距离继续增加时，旋转仍提供周期变化，衰减则压低远离位置的幅度。实际多层、多头结果还取决于内容，不能把这一项当成固定注意力概率。</p>
+<div class="dia"><div class="dia-title">示意图：xPos 同时改变方向与幅度</div><div class="dia-flow"><div class="dia-box">Q/K 每两维</div><span>→</span><div class="dia-box enc">旋转 nθᵢ</div><span>＋</span><div class="dia-box pred">Q × ζᵢⁿ<br>K × ζᵢ⁻ⁿ</div><span>→</span><div class="dia-box">点积保留位置差</div></div><div class="dia-note">本站依据原文图 1 的公式自绘，不复制原曲线。高频维度受到更强衰减，低频维度保留更长记忆。</div></div>
+<div class="note-warn"><b>容易读偏的地方：</b>RoPE 的远程响应本来就不是逐项单调，xPos 的目标是让总体曲线更稳定，不是证明每个 token 的注意力都随距离下降。推导里的期望与内容假设也不等于对任意输入成立。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S3.SS2" target="_blank" rel="noopener">英文原文 §3.2 与图 1 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-5">5 实现与 BCA：位置编码之外还改了什么（原文 §3.2–3.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>xPos 怎样避免显式做通用矩阵乘法？BCA 在推理时让每个位置看什么，为什么能与 KV 缓存配合？</div>
+<p>xPos 的实现只需缓存各位置和频率的 \(\cos\)、\(\sin\) 与 \(\zeta^n\) 表，再做逐元素乘法。对相邻两维使用 \((-x_2,x_1)\) 的交换取负，query 乘 \(T_{mn}=\hat\zeta_n^m\)，key 乘它的倒数，然后照常执行带掩码的 softmax 注意力。无需构造稠密通用旋转矩阵。原文在算法 1 前写“对 key 和 value 的变换”，但算法实际变换的是 query 和 key，value 保持原样；实现时应以算法为准。</p>
+<p>BCA 是另一项独立机制。若训练长度为 \(l\)，推理时把 query 按长度 \(l/2\) 分块，每块允许看自己的块和前一个块；重叠区域的 key、value 可以在后续计算中复用。训练仍使用普通因果注意力，只有处理更长输入时才切换到这种块式掩码。</p>
+<div class="dia"><div class="dia-title">示意图：BCA 的可见范围随块向前移动</div><div class="dia-flow"><div class="dia-box">块 1 query<br>看块 1</div><span>→</span><div class="dia-box">块 2 query<br>看块 1＋块 2</div><span>→</span><div class="dia-box">块 3 query<br>看块 2＋块 3</div></div><div class="dia-note">本站依据原文图 2 自绘。每块只看当前块和上一块，历史 KV 在重叠区域复用；它不是整段任意位置互相可见。</div></div>
+<p>作者选择 BCA 而不是滑动窗口，是因为块边界便于缓存和实现。窗口限制了直接可见的位置分布，同时减少长输入上远离当前位置的异常干扰；但这也意味着信息需要跨块逐层传递，不能把 BCA 当成免费的全局注意力。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>xPos 与 BCA 可以分别开关。论文主结果的长文本设置使用 BCA，所以不能把全部收益归给 xPos；训练仍用普通因果掩码，也不存在一套神秘的长序列训练技巧。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S3.SS3" target="_blank" rel="noopener">英文原文 §3.3、图 2 与算法 1 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-6">6 预训练与主实验：从 1024 到 4096（原文 §4.1–4.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>不同位置方法是在什么模型和数据上从头训练的？为什么主表既能说明外推，又必须结合 BCA 才能解释？</div>
+<p>模型为 24 层、隐藏维 1024、16 头，训练长度 1024。语料来自 The Pile 的九个子集，训练使用 16 张 V100、全局 batch 512（约 0.5M token），学习率 \(3\times10^{-4}\) 加多项式衰减，Adam 参数为 \(\beta_1=0.9,\beta_2=0.98,\epsilon=10^{-6}\)，代码基于 TorchScale。</p>
+<p>评估使用通常超过 6k token 的 arXiv 文档，每篇取前 4k token 并按目标长度切分。256、512、1024 属于训练范围内的插值，2048、4096 属于外推。主表在长文本评估中使用 BCA 来改善各位置方法的设置。</p>
+<div class="table-wrap"><table><caption>原文表 2：arXiv 困惑度，越低越好；长文本列使用 BCA</caption><thead><tr><th scope="col">方法</th><th scope="col">256</th><th scope="col">512</th><th scope="col">1024</th><th scope="col">2048</th><th scope="col">4096</th></tr></thead><tbody><tr><td>Transformer</td><td>46.34</td><td>36.39</td><td>29.94</td><td>132.63</td><td>1283.79</td></tr><tr><td>ALiBi</td><td>37.66</td><td>29.92</td><td>24.99</td><td>23.14</td><td>24.26</td></tr><tr><td>RoFormer / RoPE</td><td>38.09</td><td>30.38</td><td>25.52</td><td>73.6</td><td>294.45</td></tr><tr><td>LeX（xPos + BCA）</td><td><b>34.3</b></td><td><b>27.55</b></td><td><b>23.31</b></td><td><b>21.6</b></td><td><b>20.73</b></td></tr></tbody></table></div>
+<p>LeX 在表内所有长度上都最低，而且从 1024 到 4096 继续下降。普通 Transformer 和 RoPE 在外推时显著变差；ALiBi 在 4096 也略回升。短文本上 LeX 的优势约 1–3 个困惑度点，说明改进不只发生在长文本。</p>
+<div class="note-warn"><b>结果的份量：</b>每篇文档都取前 4k token，控制了文本来源；模型结构和训练流程也统一。不过论文没有给多次训练方差，主表又把 xPos 与 BCA 组合在一起，因此还需下面的开关实验来分离贡献。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="https://arxiv.org/html/2212.10554#S4.SS2" target="_blank" rel="noopener">§4.2 与表 2 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-7">7 分辨率与消融：两个设计各自贡献什么（原文 §4.3–4.4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>xPos 是否提高位置分辨率？BCA 是否只是辅助？旋转和指数衰减能不能只留下一个？</div>
+<div class="table-wrap"><table><caption>原文表 3：平均 attention resolution；BCA 的开关在 2048 上比较</caption><thead><tr><th scope="col">方法</th><th scope="col">1024</th><th scope="col">2048</th></tr></thead><tbody><tr><td>Transformer</td><td>0.87</td><td>0.28</td></tr><tr><td>ALiBi</td><td>0.81</td><td>0.88</td></tr><tr><td>RoPE</td><td>0.91</td><td>0.08</td></tr><tr><td>LeX</td><td><b>0.98</b></td><td><b>1.08</b></td></tr><tr><td>LeX − BCA</td><td>0.98</td><td>0.54</td></tr></tbody></table></div>
+<p>LeX 在训练长度上已有更高分辨率，BCA 在 2048 又进一步提升。分辨率与困惑度结果方向一致，但这仍是相关性证据，不是“提高分辨率必然改善所有任务”的证明。</p>
+<p>旋转消融在训练语料验证集、长度 1024 上进行：RoPE 为 17.74，xPos 为 17.54，去掉旋转只剩缩放时升到 33.68。单纯指数缩放远差于两者，说明旋转承担主要的位置表达，衰减是在其上修正长距离行为。</p>
+<div class="table-wrap"><table><caption>原文表 5：不同位置编码在有无 BCA 时的 arXiv 外推困惑度</caption><thead><tr><th scope="col">方法</th><th scope="col">2048</th><th scope="col">4096</th></tr></thead><tbody><tr><td>RoPE</td><td>73.6</td><td>294.45</td></tr><tr><td>RoPE + BCA</td><td>25.57</td><td>25.65</td></tr><tr><td>ALiBi</td><td>23.14</td><td>24.26</td></tr><tr><td>ALiBi + BCA</td><td>24.6</td><td>25.37</td></tr><tr><td>xPos</td><td>22.56</td><td>28.43</td></tr><tr><td>xPos + BCA</td><td><b>21.6</b></td><td><b>20.73</b></td></tr></tbody></table></div>
+<p>这张表给出了最重要的限定：xPos 单独从 2048 的 22.56 升到 4096 的 28.43，仍然退化；加 BCA 后才降到 20.73。BCA 也把 RoPE 从 294.45 改到 25.65，所以它是整套方法的关键组成，而不是可忽略的工程细节。</p>
+<div class="note-warn"><b>结果的份量：</b>BCA 对不同方法不一定都有益，ALiBi 的两列反而略差；这说明掩码和位置响应需要配合。消融证明的是这篇模型与任务上的贡献，不能直接推广到所有长上下文系统。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S4.SS3" target="_blank" rel="noopener">英文原文 §4.3 与表 3 ↗</a> · <a href="https://arxiv.org/html/2212.10554#S4.SS4" target="_blank" rel="noopener">§4.4 与表 4–5 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-8">8 相关工作与局限：效率、适用范围和仍未证明的事（原文 §5、Limitations）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>LeX 与线性注意力、稀疏注意力和其他位置方法的目标有什么差别？论文明确承认哪些限制？</div>
+<p>线性注意力主要通过核分解降低计算，稀疏注意力通过结构化掩码减少位置对数量，递归式设计则复用历史状态。LeX 的主要目标是“短训练、长推理”，训练仍用普通稠密因果注意力，因此它不以降低长序列训练成本为目标。</p>
+<p>相对位置工作中，Shaw 等通过截断距离获得一定泛化但失去超范围分辨能力；T5 使用分桶标量偏置；RoPE 使用旋转；ALiBi 直接施加距离惩罚。xPos 的差异是用旋转加逐维衰减提高作者定义的分辨率，再用 BCA 配合推理。</p>
+<p>论文明确写道，它只研究因果语言模型，双向掩码语言模型需要额外改造。xPos 相对普通绝对位置嵌入还引入约 6% 推理成本，尽管作者观察到它加快训练收敛。因此“外推更好”并不免除实际部署开销。</p>
+<div class="note-warn"><b>一句话收束：</b>LeX 的证据支持“xPos 与 BCA 的组合值得用于长度外推”，不支持“xPos 单独、零成本、对任意架构都解决长上下文”。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2212.10554#S5" target="_blank" rel="noopener">英文原文 §5 ↗</a> · <a href="https://arxiv.org/html/2212.10554#Sx1" target="_blank" rel="noopener">原文 Limitations ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-impact">后来怎么样了</h3>
+<p>xPos 已作为 <code>xpos_rel_pos=True</code> 进入官方 <a href="https://github.com/microsoft/torchscale" target="_blank" rel="noopener">TorchScale</a> 配置，说明论文方法有直接可检查的软件入口。它与 RoPE 的关系也成为后续位置设计的一条基础：旋转负责位置差，衰减负责调整不同频率的时间尺度。</p>
+<p>本站的 <a href="test-roformer.html">RoPE Test</a>给出旋转的前置推导；<a href="test-retnet.html">RetNet Test</a>则展示了旋转与衰减怎样进一步进入固定状态递归。位置插值、NTK 和 YaRN 等后续路线采用的是另一类调整频率的方法，不能把它们写成 xPos 的同义实现。</p>
+</section>
+</div>
+<h2 id="authors">作者</h2>
+<p>作者为 Yutao Sun、Li Dong、Barun Patra、Shuming Ma、Shaohan Huang、Alon Benhaim、Vishrav Chaudhary、Xia Song、Furu Wei；原论文统一署名 Microsoft，本页不补充未核验的个人履历。</p>
+<h2 id="impact">影响力</h2>
+<ul><li><b>发表</b>：arXiv 首版 2022-12-20，正式发表于 <a href="https://aclanthology.org/2023.acl-long.816/" target="_blank" rel="noopener">ACL 2023</a>，页码 14590–14604。</li><li><b>代码</b>：官方 TorchScale 提供 xPos 配置；引用数见页首的 Semantic Scholar 快照。</li><li><b>边界</b>：论文关注因果语言模型，双向任务和约 6% 推理成本仍是明确限制。</li></ul>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="test-roformer.html">RoPE Test</a>、<a href="test-retnet.html">RetNet Test</a>、<a href="test-universal-transformer.html">Universal Transformer Test</a></li><li><a href="roformer.html">站内 RoFormer 原精读页</a></li><li><a href="../index.html">返回论文书架</a></li></ul>
+<p class="license-note">本页为测试分类中的中文精读笔记，不是全文翻译。所有图均为本站自绘示意图，没有复制或修改原论文图片。数字与结论以 <a href="https://arxiv.org/abs/2212.10554" target="_blank" rel="noopener">原论文</a>、ACL 正式记录及官方代码为准。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

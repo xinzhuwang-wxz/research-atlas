@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vLLM Test：分页 KV 缓存与高吞吐服务精读</title>
+<meta name="description" content="vLLM / PagedAttention 独立精读：KV 缓存瓶颈、分页注意力、块表、共享与写时复制、调度、分布式执行、实验口径和消融。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script><script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script><script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="test" data-node="test-vllm">
+<header id="site-header"></header>
+<div class="layout"><nav class="toc" aria-label="目录"></nav><main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 测试分类 · 系统类重写</div><h1>vLLM Test：把 KV 缓存从整块预留改成按需分页</h1>
+  <p class="en-title" lang="en">Efficient Memory Management for Large Language Model Serving with PagedAttention</p>
+  <div class="paper-authors" lang="en">Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, Ion Stoica</div>
+  <div class="paper-affil">原论文作者来自 UC Berkeley、Stanford 与 Anyscale；单位细节以论文正式版本为准。</div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2309.06180" target="_blank" rel="noopener">arXiv 2309.06180 ↗</a><a class="pill" href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">官方代码 ↗</a><a class="pill" href="vllm.html">站内原精读页</a></div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note">本页用于检验技能在系统论文上的重写能力；Test 仅用于区分测试页。状态与进度只保存在浏览器里。</p>
+</div>
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">本页按论文的“服务瓶颈 → 分页机制 → 系统配合 → 证据与边界”展开。图均为本站自绘；推算数字会标出。重点不是记住操作系统的类比，而是理解内存利用怎样转化为 batch 和吞吐。</p>
+<div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读：vLLM 改变的到底是哪一层</h3>
+<p>自回归 LLM 每生成一个 token 都要读模型权重，并通过注意力读取历史 KV。让多个请求组成 batch，可以分摊权重读取并提高 GPU 利用率；但每个请求的 KV 缓存又大又会随生成增长，显存先限制了能同时容纳的请求数。</p>
+<p>既有系统常按请求的最大长度预留连续 KV 空间，造成预留、内部碎片、外部碎片和无法共享。vLLM 把 KV 分成固定大小的逻辑块，再用块表映射到不连续的物理块，按需分配。PagedAttention 让注意力内核直接读取这种分页布局，调度器、共享和写时复制则围绕它构成完整系统。</p>
+<p>论文报告相同延迟量级下约 2–4 倍吞吐提升，但不同基线、负载和共享程度会改变结果。分页注意力本身还有 20%–26% 的内核延迟开销，所以收益来自显存换成更多并发，而不是每个算子都更快。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#abstract1" target="_blank" rel="noopener">英文原文·摘要 ↗</a></p></section>
+<section class="note"><h3 id="n-1">1 引言：吞吐为什么被 KV 显存卡住（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>模型权重不会随请求改变，为什么服务吞吐却主要由 KV 缓存管理决定？连续预留在一个真实请求的生命周期里浪费在哪里？</div>
+<p>以 13B 模型和 A100-40GB 为例，论文图 1 中约 65% 显存是权重，接近 30% 用于动态请求状态，少量是临时激活。权重无法通过调度消除，而 KV 随着请求到来、生成和结束不断变化，因此它决定还能不能再塞入一个请求。</p>
+<p>既有系统往往把单个请求的全部 KV 放在连续地址，并按最大长度预留。实际输出更短时，未用位置长期不能服务别人；不同大小的大块还让空闲地址难以拼出可用连续空间。多个采样或 beam 又天然有公共前缀，连续私有副本则阻碍了共享。</p>
+<div class="note-warn"><b>两种 memory-bound 不要混：</b>逐 token 解码受显存带宽限制，是“读权重和 KV 慢”；服务并发还受显存容量限制，是“能装多少请求”。vLLM 先缓解容量问题，让更多请求组成 batch，再通过分摊带宽成本提高吞吐。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S1" target="_blank" rel="noopener">英文原文 §1 与图 1–2 ↗</a></p></section>
+<section class="note"><h3 id="n-2">2 背景：生成过程与迭代级调度（原文 §2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>prompt 和生成两个阶段分别算什么？为什么只把请求静态凑批还不够，Orca 式迭代调度和 vLLM 各解决哪一半问题？</div>
+<div class="note-pre"><b>先补一点背景：KV 缓存和两个阶段。</b><p>自回归模型把 \(P(x_1,\ldots,x_n)\) 分解为逐位置条件概率。注意力中 \(q_i=W_qx_i\)、\(k_i=W_kx_i\)、\(v_i=W_vx_i\)，当前 query 与历史 key 计算分数，再对 value 加权。历史 token 的 K/V 可以缓存，但同一个词在不同上下文位置的 K/V 不相同，因为上层表示已经混入不同历史。</p><p>prompt 阶段所有输入已知，可以用矩阵—矩阵运算并行计算并产生首批 KV。生成阶段每步只处理最新 token，复用历史 KV，必须逐步进行。请求到达时间、输入长度和输出长度又不同，静态请求级批处理会造成排队和 padding。</p></div>
+<p>Orca 的迭代级调度在每步后移除完成请求、加入新请求，减少排队与陪跑。vLLM 保留这种细粒度调度，再解决它带来的 KV 管理难题：更多动态请求只有在显存装得下时才有意义。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>Orca 与 PagedAttention 不是替代关系。前者提高请求调度效率，后者提高内存利用；vLLM 的结论恰恰建立在两者互补上。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S2" target="_blank" rel="noopener">英文原文 §2 ↗</a></p></section>
+<section class="note"><h3 id="n-3">3 内存挑战：先算清一个请求有多大（原文 §3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>KV 缓存的数量级是多少？预留、内部碎片和外部碎片分别是什么，为什么简单压缩或整理内存不合适？</div>
+<p>OPT-13B 的每个 token 需要保存 40 层、每层 5120 维的 key 和 value，FP16 每值 2 字节：</p>
+<div class="formula">$$2\times5120\times40\times2\ \text{bytes}=819200\ \text{bytes}=800\ \text{KB}.$$</div>
+<p>若请求达到 2048 token，KV 就是 \(800\text{ KB}\times2048\approx1.6\text{ GB}\)（论文数值）。显存只能容纳少量这种请求，因此预留方式的浪费会直接减少 batch。</p>
+<p><b>预留</b>是为未来 token 保留的位置，可能最终使用，却长期占用；<b>内部碎片</b>是分配超过实际需求的空间；<b>外部碎片</b>是空闲总量存在、却没有足够连续空间。论文实验图 2 中，既有系统实际存 token 的 KV 空间只有 20.4%–38.2%。</p>
+<p>通用内存 compact 需要搬运巨量 KV，在线服务代价高，而且仍不解决多个序列之间的按需共享。分页由此不是为了追随操作系统形式，而是同时消除连续地址要求和大块预留。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>800 KB 与 1.6 GB 是 OPT-13B、FP16 和 2048 长度下的结果，不是所有模型的固定常数。改变层数、隐藏维、头布局、精度或缓存量化都会改变它。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S3" target="_blank" rel="noopener">英文原文 §3 与图 3 ↗</a></p></section>
+<section class="note"><h3 id="n-4">4 PagedAttention 与块表：逻辑连续，物理分散（原文 §4.1–4.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>KV 块怎样参与注意力公式？请求增长时块表怎样更新，为什么每个请求最多只剩一个未填满的块？</div>
+<p>每个 KV 块固定容纳 \(B\) 个 token 的 key/value。第 \(j\) 块记作 \(K_j,V_j\)，当前 query 分块计算分数并归一化：</p>
+<div class="formula">$$A_{ij}=\frac{\exp(q_i^\intercal K_j/\sqrt d)}{\sum_{t=1}^{\lceil i/B\rceil}\exp(q_i^\intercal K_t\mathbf 1/\sqrt d)},\qquad o_i=\sum_{j=1}^{\lceil i/B\rceil}V_jA_{ij}^\intercal.$$</div>
+<p>内核按块表找到各物理块，再完成与普通注意力相同的数学计算。连续逻辑位置不必在连续物理地址，注意力语义不变，改变的是内存访问方式。</p>
+<p><b>走一遍论文算例。</b>块大小为 4，7 个 prompt token 占两个逻辑块。它们分别映射到物理块 7 和 1；第二块还空一个槽。下一步生成直接写入该槽并更新 filled 数。再下一步第二个逻辑块已满，于是分配物理块 3 作为新的逻辑块。旧块从不整体迁移，请求结束时再统一释放。</p>
+<div class="dia"><div class="dia-title">示意图：逻辑块增长，只追加一次映射</div><div class="dia-flow"><div class="dia-box">逻辑 0 → 物理 7<br>4 个槽</div><div class="dia-box">逻辑 1 → 物理 1<br>3→4 个槽</div><span>再生成</span><div class="dia-box enc">逻辑 2 → 物理 3<br>新分配</div></div><div class="dia-note">本站依据原文图 6 自绘。逻辑顺序保持不变，物理块无需相邻。</div></div>
+<div class="note-warn"><b>容易读偏的地方：</b>分页不减少真实 token 所需的 KV 字节，只减少闲置和重复副本。它引入块表读取和非连续访问，是否真的更快必须看端到端 batch 收益能否覆盖内核开销。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="https://arxiv.org/html/2309.06180#S4.SS3" target="_blank" rel="noopener">§4.3 与图 6 ↗</a></p></section>
+<section class="note"><h3 id="n-5">5 共享、调度与分布式执行（原文 §4.4–4.6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>同一物理块被多个序列引用后，写入怎样避免互相破坏？显存耗尽时怎样暂停恢复？多卡为什么能共享一张逻辑映射？</div>
+<p><b>并行采样</b>让多个输出映射到同一组 prompt 物理块，并用引用计数记录共享者。某序列要写共享块时，写时复制先复制出一个私有物理块，再减少原块引用。不同输出之后的新增 KV 分开保存，公共前缀只留一份。</p>
+<p><b>Beam search</b>不只共享 prompt，还共享分叉前的生成块；每轮候选变化时减少淘汰分支的引用，计数为 0 就释放。它把大量历史复制变成少量块级复制。<b>共享前缀</b>则把预先算好的公共提示块当成可复用资源，用户只需计算自己的后缀。</p>
+<p><b>抢占</b>采用 FCFS，并优先暂停较新的请求。一个序列的块会在下一步一起使用，所以采用全有或全无的换出；有共享关系的 sequence group 一起调度。恢复可以把块换到 CPU，也可以把已有输出与原 prompt 拼接后重算 KV。选择取决于传输带宽与 GPU 计算。</p>
+<p><b>多卡</b>使用 Megatron 式张量并行。每个 worker 只存自己负责的注意力头 KV，却处理相同 token，因此集中调度器向各 worker 广播同一块表；worker 不需在每一步再协调内存管理，常规 all-reduce 仍负责模型计算同步。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>写时复制不是完全无复制，而是把复制限制在被修改的共享块；重算也不是重复逐 token 解码，因为已有序列可拼成一个 prompt 并行重算。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S4.SS4" target="_blank" rel="noopener">英文原文 §4.4 ↗</a> · <a href="https://arxiv.org/html/2309.06180#S4.SS5" target="_blank" rel="noopener">§4.5 ↗</a> · <a href="https://arxiv.org/html/2309.06180#S4.SS6" target="_blank" rel="noopener">§4.6 ↗</a></p></section>
+<section class="note"><h3 id="n-6">6 实现：分页带来的额外开销放在哪里（原文 §5）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么需要自定义内核？块写入、注意力读取和块复制分别怎样减少启动与访问开销？</div>
+<p>论文实现包含 FastAPI 前端、Python 调度与块管理，以及 C++/CUDA 内核，并使用 NCCL 做分布式通信。论文当时报告约 8.5K 行 Python 和 2K 行 C++/CUDA；这是该版本规模，不应当作今天仓库的实时指标。</p>
+<p>关键优化有三类：融合 reshape 与块写入，减少每层写 KV 的内核启动；让注意力内核按块表直接读取并用 warp 处理块访问；把多个不连续块的复制合并到一次内核启动。它们缓解分页间接访问，但不消除额外分支和块表读取。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>PagedAttention 不是“只改 Python 数据结构”。没有与分页布局配套的内核，逻辑内存节省无法高效转成服务吞吐。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S5" target="_blank" rel="noopener">英文原文 §5 ↗</a></p></section>
+<section class="note"><h3 id="n-7">7 主实验：吞吐提升要和谁、在什么负载下比（原文 §6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>作者怎样构造到达流量和基线？为什么 2–4 倍不是任意模型、任意输入上的固定数字？</div>
+<p>实验使用 OPT 13B/66B/175B 和 LLaMA-13B，在 A100 云实例上运行。ShareGPT 与 Alpaca 提供输入输出长度分布，但不含时间戳，因此作者用泊松分布合成不同速率的到达。主要指标是每请求端到端延迟除以输出长度后的平均值，并观察系统在不同请求速率下能否维持低延迟。多数 trace 为 1 小时，175B 因成本只用 15 分钟。</p>
+<p>FasterTransformer 没有完整调度器，作者补了动态批处理并尽量放大 batch。Orca 未公开，作者自行实现 Oracle、Pow2、Max 三种预留策略：Oracle 知道未来输出长度，是不可实现的上界式参照；Pow2 按 2 的幂预留；Max 始终预留到最大长度。这些实现差异必须和结果一起阅读。</p>
+<p>ShareGPT 基本采样中，vLLM 可维持比 Orca Oracle 高 1.7–2.7 倍、比 Orca Max 高 2.7–8 倍的请求速率；对 FasterTransformer 最高 22 倍。OPT-13B 同时处理的请求数分别为两者的 2.2 和 4.3 倍。</p>
+<p>但 OPT-175B + Alpaca 的短序列、大显存配置让 Oracle/Pow2 也能容纳很多请求，系统转向 compute-bound，vLLM 优势缩小。这个反例说明收益来自“内存容量确实是瓶颈”的条件。</p>
+<p>并行采样和 beam search 中共享进一步拉开差距：Alpaca 上节省内存分别为 6.1%–9.8% 和 37.6%–55.2%，ShareGPT 上为 16.2%–30.5% 和 44.3%–66.3%。beam 6 时相对 Orca Oracle 的提升从基本采样 1.3 倍变为 2.3 倍。共享 WMT 前缀的实验中，one-shot 与 5-shot 分别为 1.67 和 3.58 倍。</p>
+<div class="note-warn"><b>结果的份量：</b>基线既有高度优化的内核，也有作者自写的调度和 Orca 复现；不能把全部数字理解为严格同实现比较。论文自己的“2–4 倍”是典型概括，具体表中还同时存在更小和更大的比值。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S6" target="_blank" rel="noopener">英文原文 §6 与图 12–17 ↗</a></p></section>
+<section class="note"><h3 id="n-8">8 消融：块大小、内核和恢复策略（原文 §7）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么默认块大小是 16？分页注意力的直接代价是多少？换出和重算各在什么情况下更合适？</div>
+<p>PagedAttention 的注意力内核比 FasterTransformer 高 20%–26% 延迟，来自块表访问、额外分支和变长处理。它只影响注意力算子，而端到端吞吐还受其他算子和 batch 影响，所以微基准变慢与系统变快并不矛盾。</p>
+<p>块太小会削弱 GPU 并行并增加管理开销，太大则增加内部碎片、降低共享机会。ShareGPT 上 16–128 表现较好，Alpaca 的短序列在大块下显著退化，最终默认选择 16。这个默认值是负载权衡，不是普适最优。</p>
+<p>小块换出会产生大量小传输，PCIe 利用率差；重算不依赖这些 KV 块，开销不随块大小同样变化。16–64 的中等块上两者端到端表现接近，论文还报告重算开销不高于换出延迟的 20%（其测量范围内）。</p>
+<div class="note-warn"><b>结果的份量：</b>默认块大小、恢复策略和内核收益都依赖负载与硬件。把它们当作永远不变的配置，会丢掉论文消融真正提供的设计方法。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S7" target="_blank" rel="noopener">英文原文 §7 与图 18–19 ↗</a></p></section>
+<section class="note"><h3 id="n-9">9 讨论、相关工作与结论（原文 §8–10）</h3>
+<p>分页适合“大小动态未知、内存容量限制并发”的工作负载。训练中的张量形状通常静态，很多非 LLM 服务又是 compute-bound；这时分页的间接访问可能只有成本没有收益。论文主动给出这个适用边界。</p>
+<p>vLLM 也利用 LLM 特有语义超越通用操作系统做法：整序列同时需要 KV，所以全有或全无换出；已经生成的 token 可拼回 prompt，所以能重算；自定义内核把间接访问与注意力融合。这些设计不是通用虚拟内存自动提供的。</p>
+<p>与 Orca 相比，细粒度调度和分页内存是互补技术；与 FlashAttention 相比，一个主要优化注意力 IO，一个主要管理在线请求的 KV 生命周期。vLLM 的核心贡献是把它们放入可运行的在线服务体系。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2309.06180#S8" target="_blank" rel="noopener">英文原文 §8–10 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">后来怎么样了</h3>
+<p>论文代码入口是 <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vllm-project/vllm</a>。后续使用和实现会持续演化，因此本页的内核、配置和行数只描述论文版本；评估今天的 vLLM 需要另查当前代码与基准。</p>
+<p>站内后续文章如 <a href="sglang.html">SGLang</a>、<a href="mooncake.html">Mooncake</a> 和 <a href="kivi.html">KIVI</a>分别探索运行时、KV 分层和量化。它们可以共享或改变本页的资源假设，不能简单理解为同一分页机制的等价替换。</p>
+</section>
+</div>
+<h2 id="authors">作者</h2><p>作者为 Woosuk Kwon、Zhuohan Li、Siyuan Zhuang、Ying Sheng、Lianmin Zheng、Cody Hao Yu、Joseph E. Gonzalez、Hao Zhang、Ion Stoica。本页不补充未经逐项核验的个人履历。</p>
+<h2 id="impact">影响力</h2><ul><li><b>发表</b>：arXiv 首版 2023-09，论文标注 SOSP 2023。</li><li><b>代码</b>：公开于 vllm-project/vllm；引用数见页首的项目 Semantic Scholar 快照。</li><li><b>边界</b>：收益依赖内存瓶颈、请求长度、共享程度、基线实现和硬件。</li></ul>
+<h2 id="more">延伸阅读</h2><ul><li><a href="vllm.html">站内 vLLM 原精读页</a></li><li><a href="test-retnet.html">RetNet Test</a>、<a href="test-universal-transformer.html">Universal Transformer Test</a></li><li><a href="../index.html">返回论文书架</a></li></ul>
+<p class="license-note">本页为测试分类中的中文精读笔记，不是全文翻译。所有图均为本站自绘示意图，没有转载原论文图片。数字与结论以 <a href="https://arxiv.org/abs/2309.06180" target="_blank" rel="noopener">原论文</a>为准。</p>
+</main></div><footer class="site-footer">Research Atlas · 论文精读</footer></body>
+</html>

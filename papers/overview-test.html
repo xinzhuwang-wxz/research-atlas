@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>测试分类：精读流程验收</title>
+<meta name="description" content="用一篇站内论文的独立重写和一篇站外论文的新写作，验收 Research Atlas 的精读流程。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="overview" data-track="test">
+<header id="site-header"></header>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">路线总览 · 测试分类</div>
+  <h1>测试分类：精读流程怎样变成可验收的文章</h1>
+  <p class="en-title">A controlled check of the reading-page workflow</p>
+  <div class="paper-pills"><a class="pill" href="../index.html">回到论文书架</a></div>
+  <p class="w-note">这些页面用于流程验收，不参与研究路线的立场判断。RoPE Test 先独立重写，再对照原作补齐深度；其他测试页用于检查同一技能在不同论文上的稳定性。</p>
+</div>
+
+<h2 id="notes">路线总览</h2>
+<div id="notes-body">
+<section class="note">
+<h3 id="n-0">0 导读：验收的不只是文字像不像</h3>
+<p>这个分类同时检查内容生产和页面交付。内容侧要求论点能够回到原论文，结构覆盖原文各节，并且把实验条件写清楚；页面侧要求文章进入书架、目录与公式正常、阅读状态能够保存。</p>
+<div class="dia"><div class="dia-title">示意图：两类证据共同决定验收结果</div><div class="dia-flow"><div class="dia-box"><b>内容证据</b><br>原文、源码、实验表</div><span>＋</span><div class="dia-box"><b>交付证据</b><br>检查器、浏览器、移动端</div><span>→</span><div class="dia-box"><b>通过验收</b></div></div><div class="dia-note">本站示意图。风格相似不能替代事实正确，页面能打开也不能替代内容完整。</div></div>
+</section>
+
+<section class="note">
+<h3 id="n-1">1 为什么一篇重写和一篇新写缺一不可</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>只写新论文可以检查流程能否运行，却没有同题参照；只重写站内论文又容易变成改写原文。两种测试怎样互相补足？</div>
+<p><a href="test-roformer.html">RoPE Test</a> 提供同题对照，用来比较章节覆盖、关键公式、数字和易误读提醒。<a href="test-retnet.html">RetNet Test</a> 则检查没有现成文章可依赖时，流程能否从原始材料建立同等结构。</p>
+<div class="dia"><div class="dia-title">示意图：对照测试与外推测试</div><div class="dia-row"><span class="lbl">RoPE Test</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">原论文</span><span class="dia-seg cmp" style="flex:1">独立重写</span><span class="dia-seg w" style="flex:1">站内原作对照</span></div></div><div class="dia-row"><span class="lbl">RetNet Test</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">原论文</span><span class="dia-seg cmp" style="flex:1">新写作</span><span class="dia-seg w" style="flex:1">规范与事实验收</span></div></div></div>
+</section>
+
+<section class="note">
+<h3 id="n-2">2 测试论文共享的写作骨架</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>怎样让不同主题的论文仍然读上去像同一个站点，而不是把每篇都写成固定但空泛的模板？</div>
+<p>所有测试页都按原文章节推进，每节先交代问题，再补第一次出现的概念，正文用因果句解释机制，最后提醒结论的边界。章节数量服从原论文，不为了形式一致而强行对齐；对照原作发现内容缺口时必须返工。</p>
+<div class="dia"><div class="dia-title">示意图：固定的是阅读帮助，不是论文内容</div><div class="dia-flow"><div class="dia-box">这节问什么</div><span>→</span><div class="dia-box">先补什么</div><span>→</span><div class="dia-box">机制与证据</div><span>→</span><div class="dia-box">容易读偏什么</div></div></div>
+</section>
+
+<section class="note">
+<h3 id="n-3">3 数字怎样才算写对了</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>从论文抄对一个数字，是否就足以保证读者得到正确结论？</div>
+<p>不够。数字必须和模型规模、数据、硬件、基线、指标一起解释。例如 RoFormer 在 WMT14 英德翻译上从 27.3 到 27.5 BLEU，但它在 GLUE 的另外三项上低于对应 BERT；RetNet 的训练吞吐需要分别与普通 Transformer 和 FlashAttention 比较。</p>
+<div class="dia"><div class="dia-title">示意图：一个实验数字周围必须保留的条件</div><div class="cells"><span class="cell a">模型</span><span class="cell b">数据</span><span class="cell a">基线</span><span class="cell b">硬件</span><span class="cell a">指标</span><span class="cell b">测量设置</span></div><div class="dia-note">本站示意图。离开这些条件，“更快”和“更好”都无法被独立理解。</div></div>
+</section>
+
+<section class="note">
+<h3 id="n-4">4 图和公式分别承担什么工作</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么精读页既保留公式，又要另外画示意图？</div>
+<p>公式给出可以核验的精确定义，示意图解释信息怎样流动。RoPE 的二维旋转公式与“同转一个角度差”的图相互补充；RetNet 的递归公式与“并行训练、递归解码、分块长序列”的图相互补充。</p>
+<div class="dia"><div class="dia-title">示意图：精确定义与直觉解释的双轨</div><div class="dia-row"><span class="lbl">公式</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">定义符号</span><span class="dia-seg kv" style="flex:1">推导等价</span><span class="dia-seg kv" style="flex:1">核对结果</span></div></div><div class="dia-row"><span class="lbl">示意图</span><div class="dia-track"><span class="dia-seg cmp" style="flex:1">看输入</span><span class="dia-seg cmp" style="flex:1">看状态</span><span class="dia-seg cmp" style="flex:1">看输出</span></div></div></div>
+</section>
+
+<section class="note">
+<h3 id="n-5">5 最后的通过标准</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>完成写作以后，还需要哪些检查才能把这两个页面当作合格交付？</div>
+<p>内容要覆盖原文章节、核心公式和主要实验，并明确论文结论没有证明什么。工程上要通过 <code>python3 scripts/check.py</code>，并在桌面和手机宽度检查书架筛选、文章链接、目录、公式、图形、阅读状态与收藏。</p>
+<div class="dia"><div class="dia-title">示意图：交付前的闭环</div><div class="dia-flow"><div class="dia-box">读原文</div><span>→</span><div class="dia-box">写与核对</div><span>→</span><div class="dia-box">静态检查</div><span>→</span><div class="dia-box">浏览器验收</div><span>↺</span></div><div class="dia-note">发现问题就回到对应环节，而不是只修复页面表面。</div></div>
+</section>
+</div>
+
+<h2 id="papers">本类全部精读</h2>
+<p class="notes-intro">下面的列表由注册表自动生成，按首版时间排列。</p>
+<div data-paper-list></div>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="../papers/roformer.html">站内 RoFormer 原精读页</a></li><li><a href="../index.html">论文书架</a></li></ul>
+<p class="license-note">本页正文与示意图为本站撰写，用于说明测试分类的验收方法；论文事实以原文为准。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 路线总览</footer>
+</body>
+</html>

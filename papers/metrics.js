@@ -877,6 +877,26 @@ window.ATLAS_METRICS = {
    "citations": 0,
    "influential": 0,
    "s2": "d770ca6af26d35738ae806dae143846853bebe98"
+  },
+  "2307.08621": {
+   "citations": 873,
+   "influential": 93,
+   "s2": "240103933ffe3dac2179cc160a2bd91299357a53"
+  },
+  "2510.04871": {
+   "citations": 215,
+   "influential": 22,
+   "s2": "7c8515ad193a12935bac5a8971d108c1b1a27015"
+  },
+  "2212.10554": {
+   "citations": 198,
+   "influential": 7,
+   "s2": "9575afb5702bc33d7df14c48feeee5901ea00369"
+  },
+  "1502.03167": {
+   "citations": 49109,
+   "influential": 2399,
+   "s2": "995c5f5e62614fcb4d2796ad2faab969da51713e"
   }
  }
 };

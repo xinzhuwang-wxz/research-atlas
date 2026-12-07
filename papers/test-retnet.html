@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetNet Test：并行训练与递归解码如何统一</title>
+<meta name="description" content="RetNet 逐节精读：从递归状态推出并行 retention，理解并行、递归和分块三种形式，并核验语言模型、训练和推理实验。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="test" data-node="test-retnet">
+<header id="site-header"></header>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 测试分类 · 新论文写作</div>
+  <h1>RetNet Test：让同一层既能并行训练，也能递归解码</h1>
+  <p class="en-title" lang="en">Retentive Network: A Successor to Transformer for Large Language Models</p>
+  <div class="paper-authors" lang="en">Yutao Sun<sup>1,2,*</sup>, Li Dong<sup>1,*</sup>, Shaohan Huang<sup>1</sup>, Shuming Ma<sup>1</sup>, Yuqing Xia<sup>1</sup>, Jilong Xue<sup>1</sup>, Jianyong Wang<sup>2</sup>, Furu Wei<sup>1,†</sup></div>
+  <div class="paper-affil"><sup>1</sup> Microsoft Research　<sup>2</sup> Tsinghua University　<sup>*</sup> 共同一作　<sup>†</sup> 通讯作者</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://arxiv.org/abs/2307.08621" target="_blank" rel="noopener">arXiv 2307.08621 ↗</a>
+    <a class="pill" href="https://github.com/microsoft/torchscale" target="_blank" rel="noopener">Code: TorchScale ↗</a>
+    <a class="pill" href="https://github.com/microsoft/unilm/tree/master/retnet" target="_blank" rel="noopener">官方项目说明 ↗</a>
+  </div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note">本页按原论文新写，用于测试流程；标题中的 Test 只用于测试分类。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">这部分按原论文的章节顺序解释 RetNet。重点不是记住“Transformer 后继者”这个标题，而是看懂同一组权重为什么能写成并行、递归和分块三种等价计算。图均为本站自绘示意图；标“推算”的数字由论文数据计算。</p>
+<div id="notes-body">
+
+<section class="note">
+<h3 id="n-0">0 导读：把训练和解码放在两张图里看</h3>
+<p>训练语言模型时，整段文本已经知道，Transformer 可以同时计算所有位置；生成文本时，下一个词必须等前面的词产生，计算不得不逐 token 进行。Transformer 用 KV 缓存保存历史，代价是缓存和每步读取量随上下文增长。RetNet 想保留训练时的并行性，同时让解码只保存一个固定大小的状态。</p>
+<p>它的答案叫 retention。可以先把普通注意力想成“当前 query 对历史 key—value 做加权求和”，再去掉 softmax，并给权重乘上随距离指数衰减的因子。由于这个衰减满足乘法分解，历史就能压缩成一个矩阵状态：新 token 到来时，旧状态乘一次衰减，再加上当前的 key—value 外积。</p>
+<p>同一个机制因此有三种外观：并行形式适合训练，递归形式适合逐 token 解码，分块递归形式在块内并行、块间递归，用于降低长序列训练成本。论文报告 RetNet 在若干语言模型实验中与 Transformer 有竞争力，并在所测设置下降低推理内存和延迟；这些结果支持它作为候选架构，不等于它已经取代了 Transformer。</p>
+<p>读完本页，你应该能回答：为什么 \(S_n=\gamma S_{n-1}+K_n^\intercal V_n\) 等价于带衰减的历史求和；并行形式里的 \(D\) 矩阵去了哪里；分块形式为什么还需要一块旧状态；论文的加速数字分别用了什么基线和硬件。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#abstract1" target="_blank" rel="noopener">英文原文·摘要与图 1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-1">1 引言：所谓“不可能三角”卡在哪里（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>训练并行、模型效果和低成本推理看起来都是优点，为什么已有架构很难同时满足？RetNet 准备改变哪个计算结构来绕过冲突？</div>
+<div class="note-pre"><b>先补一点背景：KV 缓存为什么省计算却占内存。</b><p>自回归 Transformer 每生成一个新 token，不必重新计算所有历史 token 的 key 和 value，而是把它们保存在 KV 缓存里。这样避免了重复投影，但每个历史位置都要留下一份 key 和 value；上下文越长，缓存越大，每步注意力需要读取的历史也越长。</p></div>
+<p>Transformer 的训练并行性来自整段序列可以同时做矩阵运算，但论文把它的逐步解码复杂度记作 \(O(N)\)，并指出 KV 缓存受内存带宽制约。这里的 \(N\) 是已经出现的序列长度，所以“训练很快”不会自动带来“长上下文解码便宜”。</p>
+<p>已有替代路线各有取舍。线性注意力把 softmax 相似度换成可分解的核，因而能写成递归，但作者认为效果受损；传统 RNN 解码便宜，却难以并行训练；S4、H3、Hyena 等序列模型尝试用其他序列混合结构改善这一矛盾。作者把训练并行、良好效果、低成本推理画成“不可能三角”，再用 RetNet 同时占据三个角。</p>
+<div class="dia"><div class="dia-title">示意图：论文所说的三角不是三条独立口号</div><div class="dia-flow"><div class="dia-box enc"><b>训练并行</b><br>整段同时算</div><span>＋</span><div class="dia-box"><b>模型效果</b><br>语言建模与下游任务</div><span>＋</span><div class="dia-box pred"><b>低成本推理</b><br>固定状态、逐步更新</div></div><div class="dia-note">本站依据原文图 2 自绘。三者靠“同一机制的多种等价形式”连接，而不是分别使用三个不同模型。</div></div>
+<p>论文摘要和引言给出代表性结果：7B 左右模型、8k 输入长度下，RetNet 比带 KV 缓存的 Transformer 解码快 8.4 倍、节省 70% 内存。引言还写训练相对普通 Transformer 节省 25%–50% 内存并加速 7 倍；后文表格表明，这些数字必须按模型大小和是否使用 FlashAttention 分开读。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>“不可能三角”是作者组织问题的框架，不是一条经过形式证明的不可能定理；“\(O(1)\) 解码”指每增加一个 token 时，状态大小和该步 retention 计算不随历史长度增长，不是说生成整段文本的总成本与 token 数无关。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S1" target="_blank" rel="noopener">英文原文 §1 与图 2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-2">2 Retention：从递归状态推出并行计算（原文 §2.1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>一个逐时刻更新的递归公式，怎样改写成所有位置一起计算的矩阵公式？两种形式为什么在数学上描述同一件事？</div>
+<p>先把输入投影成 value，并用状态向量 \(s_n\) 概括历史。最一般的线性递归可以写成：</p>
+<div class="formula">$$s_n=As_{n-1}+K_n^\intercal v_n,\qquad o_n=Q_ns_n=\sum_{m=1}^{n}Q_nA^{n-m}K_m^\intercal v_m.$$</div>
+<p>展开以后，第 \(m\) 个输入对第 \(n\) 个输出的影响要乘上 \(A^{n-m}\)。这说明状态转移矩阵 \(A\) 同时决定历史如何衰减、位置差如何进入结果。作者进一步把 \(Q,K\) 设为由输入投影得到的内容感知向量，并对 \(A\) 做对角化：\(A=\Lambda(\gamma e^{i\theta})\Lambda^{-1}\)。把基底变换吸收进投影矩阵以后，位置项就变成 \((\gamma e^{i\theta})^{n-m}\)。</p>
+<p>把 \(\gamma\) 简化为标量，就得到带衰减和旋转的求和：</p>
+<div class="formula">$$o_n=\sum_{m=1}^{n}\gamma^{n-m}(Q_ne^{in\theta})(K_me^{im\theta})^{\dagger}v_m.$$</div>
+<p>这里 \(\gamma^{n-m}\) 让距离越远的贡献按指数缩小，复指数则携带类似 xPos 的相对位置变换。因为求和只涉及矩阵和逐元素运算，训练时可以直接对所有位置并行计算。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>递归展开里的 \(A^{n-m}\) 是关键。如果只保存历史 value 的滑动窗口，也能限制内存，却会丢掉窗口外的信息；RetNet 则把全部历史压缩进固定状态，但“没有丢失计算项”不等于压缩后的表示能完整保留每个细节。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S2.SS1" target="_blank" rel="noopener">英文原文 §2.1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-3">3 三种计算形式：同一套 Q、K、V 的三种走法（原文 §2.1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>并行、递归和分块递归分别在什么时候使用？它们交换的是数学结果，还是仅仅追求相似的输出？</div>
+<p><b>并行形式。</b>对整段输入计算 \(Q=(XW_Q)\odot\Theta\)、\(K=(XW_K)\odot\overline\Theta\)、\(V=XW_V\)，其中 \(\Theta_n=e^{in\theta}\)。再构造掩码与衰减矩阵：</p>
+<div class="formula">$$D_{nm}=\begin{cases}\gamma^{n-m},&n\ge m,\\0,&n&lt;m,\end{cases}\qquad \operatorname{Retention}(X)=(QK^\intercal\odot D)V.$$</div>
+<p>下三角部分让位置 \(n\) 只看不超过自己的历史，\(\odot\) 是逐元素乘法。它和普通注意力的外形很像，但 \(QK^\intercal\) 后没有 softmax，而是直接乘 \(D\) 再聚合 value。</p>
+<p><b>递归形式。</b>同一个计算可以改成维护矩阵状态：</p>
+<div class="formula">$$S_n=\gamma S_{n-1}+K_n^\intercal V_n,\qquad \operatorname{Retention}(X_n)=Q_nS_n.$$</div>
+<p>状态每个位置都按同样规则更新，所以解码时不用保存不断增长的 KV 列表。这里的“等价”来自前面的递归展开，不是用递归结果去近似并行结果。</p>
+<p><b>走一遍最小算例（推算）。</b>暂时省略旋转，令所有 \(K_m=V_m=Q_n=1\)。当 \(\gamma=0.5\) 时，递归得到 \(S_1=1\)、\(S_2=0.5+1=1.5\)、\(S_3=0.5\times1.5+1=1.75\)。并行公式在第 3 个位置的三项权重依次是 \(\gamma^2=0.25\)、\(\gamma=0.5\)、\(1\)，加起来同样是 \(1.75\)。如果写出第 4 步，递归是 \(0.5\times1.75+1=1.875\)，并行权重则整体多乘一次衰减并加入当前项。这个例子说明固定状态为什么能与整段求和等价，也说明每加入一个新位置，所有旧贡献都会再淡一次。</p>
+<div class="dia"><div class="dia-title">示意图：并行与递归读的是同一份历史</div><div class="dia-row"><span class="lbl">并行</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">全部 Q、K、V</span><span class="dia-seg cmp" style="flex:1">QKᵀ ⊙ D</span><span class="dia-seg w" style="flex:1">一次得到整段输出</span></div></div><div class="dia-row"><span class="lbl">递归</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">旧状态 S(n−1)</span><span class="dia-seg cmp" style="flex:1">×γ＋当前 KᵀV</span><span class="dia-seg w" style="flex:1">Q(n)S(n)</span></div></div><div class="dia-note">本站依据原文图 3 自绘。两条路径的权重与数学目标相同，差别是计算顺序和中间结果的存放方式。</div></div>
+<p><b>分块递归形式。</b>把序列每 \(B\) 个 token 分成一块。块内仍用并行形式，块间通过状态 \(R_i\) 递归：</p>
+<div class="formula">$$R_i=K_{[i]}^\intercal(V_{[i]}\odot\zeta)+\gamma^BR_{i-1},$$</div>
+<div class="formula">$$O_{[i]}=\underbrace{(Q_{[i]}K_{[i]}^\intercal\odot D)V_{[i]}}_{\text{块内}}+\underbrace{(Q_{[i]}R_{i-1})\odot\xi}_{\text{跨块}}.$$</div>
+<p>其中 \(\zeta\) 调整块内各 token 写入状态时的衰减，\(\xi\) 调整当前位置读取旧状态时的衰减。这样做不必为整段序列构造一个巨大的 \(N\times N\) 矩阵，又能让块内计算充分利用 GPU。</p>
+<div class="dia"><div class="dia-title">示意图：块内并行、块间传状态</div><div class="dia-flow"><div class="dia-box">块 1<br>内部并行</div><span>→ R₁ →</span><div class="dia-box">块 2<br>内部并行＋读 R₁</div><span>→ R₂ →</span><div class="dia-box">块 3<br>内部并行＋读 R₂</div></div><div class="dia-note">本站示意图。原文实验的分块大小为 512；块越长，块内矩阵越大，块间递归次数越少。</div></div>
+<div class="note-warn"><b>容易读偏的地方：</b>三种形式共享数学定义，但实际浮点结果仍可能受运算顺序和数值精度影响。官方项目说明记录过分块实现和递归精度的修复，因此“公式等价”不能替代具体实现的测试。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S2.F3" target="_blank" rel="noopener">英文原文图 3：并行与递归 ↗</a> · <a href="https://arxiv.org/html/2307.08621#S2.F4" target="_blank" rel="noopener">图 4：三种形式伪代码 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-4">4 多尺度门控与整体网络（原文 §2.2–2.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>一个衰减率会让所有头以同样速度遗忘，RetNet 怎样让不同头负责不同距离？归一化和门控又分别解决什么问题？</div>
+<div class="note-pre"><b>先补一点背景：\(\gamma\) 决定记忆的半衰期。</b><p>间隔 \(r\) 后，旧信息乘上 \(\gamma^r\)。若 \(\gamma=0.9\)，大约 6.6 步后剩一半（推算：\(\ln(1/2)/\ln0.9\)）；若 \(\gamma=0.99\)，则约 69 步。多个头使用不同 \(\gamma\)，就能让一些头偏重近期，另一些头保留更长历史。</p></div>
+<p>多尺度 retention（MSR）给每个头分配不同的固定 \(\gamma\)。论文方法定义给出 \(\gamma_i=1-2^{-5-i}\)，实验为公平比较又使用另一组在对数空间均匀分布、对应衰减范围为 \(1/32\) 到 \(1/512\) 的设置，所以具体复现时应以实验配置为准。</p>
+<div class="formula">$$\operatorname{head}_i=\operatorname{Retention}(X,\gamma_i),\qquad Y=\operatorname{GroupNorm}_h(\operatorname{Concat}(\operatorname{head}_1,\dots,\operatorname{head}_h)),$$</div>
+<div class="formula">$$\operatorname{MSR}(X)=(\operatorname{swish}(XW_G)\odot Y)W_O.$$</div>
+<p>不同衰减率会造成不同的输出方差，因此作者按头分别做 GroupNorm，而不是把所有头混在一起归一化。swish 门控增加非线性，让输入可以调节 retention 输出。论文还利用 GroupNorm 的尺度不变性，对 \(QK^\intercal\)、衰减矩阵和 retention 分数做归一化，以改善前向和反向的数值稳定性。</p>
+<p>整体网络仍然是熟悉的 Transformer 式堆叠：每层包含 MSR 与前馈网络，使用 pre-LayerNorm 和残差连接：</p>
+<div class="formula">$$Y^l=\operatorname{MSR}(\operatorname{LN}(X^l))+X^l,\qquad X^{l+1}=\operatorname{FFN}(\operatorname{LN}(Y^l))+Y^l.$$</div>
+<p>前馈网络采用 \(\operatorname{gelu}(XW_1)W_2\)。训练时使用并行或分块形式，自回归推理时切换到递归形式；切换的是计算表示，不是另训一套权重。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>多尺度不是把输入文本切成多种分辨率，而是让不同 retention 头采用不同时间尺度；GroupNorm 也不只是常规工程装饰，后文消融显示去掉它会损害结果。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S2.SS2" target="_blank" rel="noopener">英文原文 §2.2 ↗</a> · <a href="https://arxiv.org/html/2307.08621#S2.SS3" target="_blank" rel="noopener">§2.3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-5">5 与已有方法的关系（原文 §2.4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>RetNet 与 Transformer、线性注意力、S4、RWKV、RoPE/xPos 的边界在哪里？哪些部分相似，哪些设计使它能切换到递归形式？</div>
+<p>与 Transformer 相比，retention 去掉了 softmax，并把因果掩码和指数衰减合成 \(D\)。去掉 softmax 以后，历史聚合才可以写成固定状态的递归更新；相对位置部分则与 xPos、RoPE 的旋转形式有直接联系。</p>
+<p>与线性注意力相比，RetNet 不是先选一个核去逼近 softmax，而是从线性递归及其对角化出发推出并行形式。若去掉内容感知的 \(Q_n,K_n\)，作者说明公式可以退化成 S4 式卷积；与 AFT/RWKV 相比，RetNet 保留高维矩阵状态，而不是只维护逐元素混合。</p>
+<div class="table-wrap"><table><caption>原文表 1 的结构比较；“长序列内存”对应论文采用的训练/分块语境</caption><thead><tr><th scope="col">架构</th><th scope="col">训练并行</th><th scope="col">逐步推理</th><th scope="col">长序列内存</th></tr></thead><tbody><tr><td>Transformer</td><td>是</td><td>\(O(N)\)</td><td>\(O(N^2)\)</td></tr><tr><td>Linear Transformer</td><td>是</td><td>\(O(1)\)</td><td>\(O(N)\)</td></tr><tr><td>RNN / RWKV</td><td>论文表中为否</td><td>\(O(1)\)</td><td>\(O(N)\)</td></tr><tr><td>H3 / S4</td><td>是</td><td>\(O(1)\)</td><td>\(O(N\log N)\)</td></tr><tr><td>Hyena</td><td>是</td><td>\(O(N)\)</td><td>\(O(N\log N)\)</td></tr><tr><td>RetNet</td><td>是</td><td>\(O(1)\)</td><td>\(O(N)\)</td></tr></tbody></table></div>
+<p>这张表是作者对架构属性的概括，不是统一基准测试。特别是“性能”一列没有可独立核验的统一量，本页因此不转录其勾数；速度、内存和效果应分别看后面的实验。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>渐近复杂度忽略常数、内核优化和硬件。两个方法都写 \(O(N)\)，实际吞吐可能差很多；递归状态固定也不意味着整个模型只占很少显存，因为模型权重仍然存在。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S2.SS4" target="_blank" rel="noopener">英文原文 §2.4 与表 1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-6">6 实验设置与语言模型效果（原文 §3.1–3.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为了比较 RetNet 和 Transformer，作者怎样分配参数和训练预算？扩大模型以后，困惑度和下游任务呈现出什么趋势？</div>
+<p>作者训练 1.3B、2.7B、6.7B 三种规模，隐藏维度分别为 2048、2560、4096，层数为 24、32、32。每个模型使用 100B token，batch 为 4M token，因此是 25k 步；最大训练长度为 2048。语料由 The Pile、C4 和 The Stack 混合，训练使用 512 张 AMD MI200。</p>
+<p>原文内部有两处复现口径差异：§3.1 写 weight decay 为 0.05、学习率采用线性衰减，附录表 7 则写 weight decay 为 0.01、调度器为 polynomial decay。本页不替作者选择其中一个；需要精确复现时应同时核对论文版本和 TorchScale 配置。</p>
+<p>为对齐参数量，作者重新分配 MSR 和 FFN 的矩阵。普通 Transformer 的注意力约有 \(4d^2\) 个参数，FFN 中间维为 \(4d\)、约 \(8d^2\) 个参数；RetNet 的 retention 约为 \(8d^2\)，所以把 FFN 中间维缩为 \(2d\)。实验中 query/key 的头维为 256，value 头维为 512。</p>
+<div class="dia"><div class="dia-title">示意图：参数量对齐不是只让模型名字相同</div><div class="dia-flow"><div class="dia-box"><b>Transformer</b><br>注意力约 4d²＋FFN 约 8d²</div><span>⇔</span><div class="dia-box"><b>RetNet</b><br>Retention 约 8d²＋FFN 约 4d²</div></div><div class="dia-note">本站依据原文 §3.1 自绘。两者总参数量接近，但参数所在的模块不同。</div></div>
+<p>验证集困惑度曲线显示，RetNet 与 Transformer 接近，并且作者观察到模型超过约 2B 后 RetNet 开始占优。附录按上下文长度评测时，只对 2048 token 文本块的最后 128 个 token 计算困惑度：</p>
+<div class="table-wrap"><table><caption>原文附录表 7：不同上下文长度下的困惑度，越低越好</caption><thead><tr><th scope="col">模型</th><th scope="col">512</th><th scope="col">1024</th><th scope="col">2048</th></tr></thead><tbody><tr><td>Transformer</td><td>13.55</td><td>12.56</td><td>12.35</td></tr><tr><td>RetNet</td><td><b>13.09</b></td><td><b>12.14</b></td><td><b>11.98</b></td></tr></tbody></table></div>
+<p>6.7B 模型的七项下游任务平均准确率也支持这一趋势：零样本时 RetNet 为 69.51、Transformer 为 66.07；4-shot 时分别为 69.76 和 66.44。任务是 HellaSwag、BoolQ、COPA、PIQA、Winograd、Winogrande 和 StoryCloze。</p>
+<div class="note-warn"><b>结果的份量：</b>这些实验使用相同训练 token 数和参数量分配，比只比较两个现成模型更有说服力。不过“超过 2B 后占优”只是三个规模点上的经验观察，不是已经拟合并验证的普适缩放定律。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S3.SS1" target="_blank" rel="noopener">英文原文 §3.1 与表 2 ↗</a> · <a href="https://arxiv.org/html/2307.08621#S3.SS2" target="_blank" rel="noopener">§3.2、图 5、表 3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-7">7 训练成本：7 倍加速要和谁比（原文 §3.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>RetNet 的分块形式在真实 GPU 上是否更快、更省内存？普通 Transformer 与 FlashAttention 两个基线给出的答案为什么不同？</div>
+<p>这组实验把训练序列长度设为 8192、分块大小设为 512，使用 8 张 NVIDIA A100-80GB；6.7B 和 13B 模型启用张量并行。RetNet 使用普通 PyTorch 实现，而 FlashAttention 基线包含专门的内核优化。</p>
+<div class="table-wrap"><table><caption>原文表 4：训练内存与吞吐；wps 越高越好</caption><thead><tr><th scope="col">规模</th><th scope="col">Trm 内存</th><th scope="col">+FlashAttn</th><th scope="col">RetNet</th><th scope="col">Trm wps</th><th scope="col">+FlashAttn</th><th scope="col">RetNet wps</th></tr></thead><tbody><tr><td>1.3B</td><td>74.8 GB</td><td>38.8</td><td>34.5</td><td>10832.4</td><td>63965.2</td><td>73344.8</td></tr><tr><td>2.7B</td><td>69.6</td><td>42.1</td><td>42.0</td><td>5186.0</td><td>34990.2</td><td>38921.2</td></tr><tr><td>6.7B</td><td>69.0</td><td>51.4</td><td>48.0</td><td>2754.4</td><td>16230.1</td><td>17458.6</td></tr><tr><td>13B</td><td>61.4</td><td>46.3</td><td>45.9</td><td>1208.9</td><td>7945.1</td><td>8642.2</td></tr></tbody></table></div>
+<p>1.3B 时，RetNet 相对普通 Transformer 的吞吐比为 \(73344.8/10832.4\approx6.77\)（推算），对应引言所说约 7 倍；但相对 FlashAttention 只有约 \(1.15\) 倍（推算）。6.7B 时相对 FlashAttention 约为 \(1.08\) 倍（推算）。因此“7 倍”不能脱离基线单独引用。</p>
+<p>内存结果同样要按基线读：相对普通 Transformer 的降幅明显，相对 FlashAttention 则较小。普通 PyTorch 的 RetNet 仍有吞吐优势，说明结构本身有潜力；但内核融合被留作未来工作，所以这张表也不是两种架构在同等极致优化下的最终答案。</p>
+<div class="note-warn"><b>结果的份量：</b>硬件、序列长度和实现方式都写得很清楚，这是表格最有价值的地方。相对普通 Transformer 的大幅提升不能概括为相对所有优化 Transformer 都提升同样多。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S3.SS3" target="_blank" rel="noopener">英文原文 §3.3 与表 4 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-8">8 推理成本：固定状态怎样变成部署收益（原文 §3.4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>把 KV 缓存换成固定矩阵状态以后，上下文变长、batch 变大时，显存、吞吐和延迟分别怎样变化？</div>
+<p>实验比较 6.7B RetNet 与带 KV 缓存的 Transformer，硬件为 A100-80GB，RetNet 使用递归形式。Transformer 的缓存随解码长度增长，RetNet 的状态尺寸不随长度变化；论文因此观察到 Transformer 的显存增长、吞吐下降，而 RetNet 的吞吐大体不随长度改变。</p>
+<p>在 RetNet 的显存占用中，模型权重约占 97%，额外状态约占 3%。这解释了一个容易被复杂度符号遮住的事实：固定状态并不是“不要内存”，而是新增状态的增量相对权重很小。</p>
+<div class="dia"><div class="dia-title">示意图：上下文增长时，两种增量成本的方向</div><div class="dia-row"><span class="lbl">Transformer</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">权重</span><span class="dia-seg w" style="flex:1">KV：随 N 增长</span><span class="dia-seg cmp" style="flex:1">每步读取历史</span></div></div><div class="dia-row"><span class="lbl">RetNet</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">权重</span><span class="dia-seg w" style="flex:1">固定 S</span><span class="dia-seg cmp" style="flex:1">每步更新 S</span></div></div><div class="dia-note">本站依据原文图 6 自绘，不按内存比例画。实际收益取决于模型、硬件、batch 与实现。</div></div>
+<p>延迟实验还显示，Transformer 的延迟随 batch 和输入长度增加得更明显，RetNet 在论文所测范围内变化较小。引言报告的“8.4 倍解码、节省 70% 内存”对应 7B 左右模型和 8k 输入，不应直接外推到任意模型或硬件。</p>
+<div class="note-warn"><b>结果的份量：</b>固定状态确实消除了随历史增长的 KV 项，但注意力能够按内容精确读取每个历史位置，RetNet 则只能通过压缩状态读取。效率优势与信息容量之间的取舍不能由一张速度图回答。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S3.SS4" target="_blank" rel="noopener">英文原文 §3.4 与图 6 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-9">9 其他序列模型与消融（原文 §3.5–3.6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>RetNet 不只和 Transformer 比，还与同时期的高效序列模型相比表现怎样？门控、归一化、衰减和头维各自是否真的有贡献？</div>
+<p>对照模型统一为 200M 参数、16 层、隐藏维 1024，训练 10k 步，每步 0.5M token。RWKV 只替换 TimeMix，其他 FFN 设置尽量保持一致。下表是困惑度，越低越好：</p>
+<div class="table-wrap"><table><caption>原文表 5：200M 模型的域内与域外困惑度</caption><thead><tr><th scope="col">方法</th><th scope="col">域内</th><th scope="col">PG22</th><th scope="col">QMSum</th><th scope="col">GovReport</th><th scope="col">SummScreen</th></tr></thead><tbody><tr><td>RWKV</td><td>30.92</td><td>51.41</td><td>28.17</td><td>19.80</td><td>25.78</td></tr><tr><td>H3</td><td>29.97</td><td>49.17</td><td>24.29</td><td>19.19</td><td>25.11</td></tr><tr><td>Hyena</td><td>32.08</td><td>52.75</td><td>28.18</td><td>20.55</td><td>26.51</td></tr><tr><td>Linear Transformer</td><td>40.24</td><td>63.86</td><td>28.45</td><td>25.33</td><td>32.02</td></tr><tr><td>RetNet</td><td><b>26.05</b></td><td><b>45.27</b></td><td><b>21.33</b></td><td><b>16.52</b></td><td><b>22.48</b></td></tr></tbody></table></div>
+<p>RetNet 在这五个数字上都是最低。相比只报域内结果，域外语料让“泛化”多了一层证据；不过模型较小、训练预算也短于前面的 100B token 主实验，所以不能把这里的优势直接当成所有规模上的排序。</p>
+<p>消融实验沿用同一设置。完整 RetNet 的域内困惑度为 26.05；去掉 swish 门控变为 27.84，去掉 GroupNorm 为 27.54，完全去掉 \(\gamma\) 衰减为 27.86，所有头改用同一衰减为 27.02，把默认 query/key 头维从 256 减到 64 后为 27.68。这些变化都朝困惑度变差的方向，支持各个设计在整体方案中的作用。</p>
+<div class="note-warn"><b>结果的份量：</b>消融表明组件有用，但一次去掉一个组件不能揭示组件之间所有交互。头维减小后头数会增加，以保持隐藏维不变，所以该项同时检验“状态容量怎样分配”，不是简单减少整个模型参数。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S3.SS5" target="_blank" rel="noopener">英文原文 §3.5 与表 5 ↗</a> · <a href="https://arxiv.org/html/2307.08621#S3.SS6" target="_blank" rel="noopener">§3.6 与表 6 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-10">10 结论：真正成立的是“一体三形”（原文 §4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果暂时放下“后继者”这个标题，RetNet 最可靠的技术贡献是什么，后续还需要验证什么？</div>
+<p>最可靠的技术贡献是从同一 retention 定义得到三种计算表示：并行形式利用训练时的全序列可见性，递归形式让自回归解码使用固定状态，分块形式在两者之间取得实现上的平衡。语言模型与效率实验说明这条路线值得继续研究。</p>
+<p>论文未来工作包括继续扩大模型与训练步数、把 retention 用于结构化提示中的长期记忆压缩、扩展到多模态以及部署到边缘设备。这些是当时尚未全部完成的计划，不应当写成论文已经交付的结果。</p>
+<div class="note-warn"><b>一句话收束：</b>RetNet 证明的是“一种序列层可以兼顾并行训练与固定状态解码，并在所测设置下取得有竞争力的效果”；它没有仅凭一篇论文证明所有场景都应从 Transformer 切换到 RetNet。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2307.08621#S4" target="_blank" rel="noopener">英文原文 §4 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-impact">后来怎么样了</h3>
+<p>微软的官方 <a href="https://github.com/microsoft/unilm/tree/master/retnet" target="_blank" rel="noopener">RetNet 项目说明</a>把实现指向 TorchScale，并记录 2023 年对数值精度、稳定性和分块递归的修复。这说明三种形式不仅要满足公式推导，也需要实际实现层面的校准。</p>
+<p>同一官方说明还列出 2024 年 YOCO 使用 Gated RetNet（文中称 RetNet-3）作为 decoder-decoder 架构的一部分。这是 retention 路线进入后续混合架构的具体例子；它比“RetNet 已全面取代 Transformer”更准确，也更符合论文作为架构探索的定位。</p>
+</section>
+</div>
+
+<h2 id="authors">作者</h2>
+<p>原论文作者为 Yutao Sun、Li Dong、Shaohan Huang、Shuming Ma、Yuqing Xia、Jilong Xue、Jianyong Wang、Furu Wei。署名中 Yutao Sun 与 Li Dong 为共同一作，Furu Wei 为通讯作者；单位按原文列为 Microsoft Research 与 Tsinghua University，本页不补充未核实的个人经历。</p>
+
+<h2 id="impact">影响力</h2>
+<ul>
+  <li><b>发表状态</b>：arXiv 首版为 2023-07-17；官方项目说明按 arXiv 预印本引用，本页不把它写成已经同行评审的会议论文。</li>
+  <li><b>开源</b>：官方实现由 <a href="https://github.com/microsoft/torchscale" target="_blank" rel="noopener">microsoft/torchscale</a>提供，<a href="https://github.com/microsoft/unilm/tree/master/retnet" target="_blank" rel="noopener">unilm/retnet</a>保存使用说明与更新记录。</li>
+  <li><b>后续</b>：官方说明列出 YOCO 在 2024 年采用 Gated RetNet；引用数见页首的项目快照。</li>
+</ul>
+
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="test-roformer.html">RoPE Test：理解 RetNet 推导中出现的旋转位置形式</a></li><li><a href="gated-deltanet.html">站内 Gated DeltaNet 精读：另一条固定状态序列建模路线</a></li><li><a href="flashattention.html">站内 FlashAttention 精读：理解 RetNet 的训练性能基线</a></li><li><a href="../index.html">返回论文书架</a></li></ul>
+<p class="license-note">本页为测试分类中的中文精读笔记，正文为本站撰写，并非全文翻译。所有图均为本站自绘示意图，没有复制或修改原论文图片。数字与结论以 <a href="https://arxiv.org/abs/2307.08621" target="_blank" rel="noopener">原论文</a>和官方项目记录为准。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

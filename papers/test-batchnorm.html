@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BatchNorm Test：小批量归一化如何改变训练</title>
+<meta name="description" content="Batch Normalization 新论文精读：mini-batch 公式、反向传播、训练与推理、卷积、学习率和正则化、ImageNet 实验及后续机制修正。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script><script defer src="metrics.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script><script defer src="../assets/js/atlas.js"></script><script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="test" data-node="test-batchnorm">
+<header id="site-header"></header><div class="layout"><nav class="toc" aria-label="目录"></nav><main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 测试分类 · 非 Transformer 新写作</div><h1>BatchNorm Test：为什么训练要用小批量统计，推理却不能</h1>
+  <p class="en-title" lang="en">Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift</p>
+  <div class="paper-authors" lang="en">Sergey Ioffe, Christian Szegedy</div><div class="paper-affil">原论文作者单位：Google Inc.</div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/1502.03167" target="_blank" rel="noopener">arXiv 1502.03167 ↗</a><a class="pill" href="https://github.com/tensorflow/tensorflow" target="_blank" rel="noopener">后续实现生态 ↗</a></div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note">本页用于检验技能在非 Transformer 论文上的写作能力；Test 仅用于区分测试页。状态与收藏只保存在浏览器中。</p>
+</div>
+<h2 id="notes">逐节精读</h2><p class="notes-intro">本页既解释原论文的 internal covariate shift（ICS）叙述，也把它与后续“优化面更平滑”的研究分开。图均为本站自绘，计算标“推算”。</p><div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读：BN 不只是一个减均值、除方差的公式</h3>
+<p>Batch Normalization（BN）在训练时用当前 mini-batch 的均值和方差归一化每个标量通道，再学习一组缩放 \(\gamma\) 和偏移 \(\beta\)。统计量参与反向传播，所以优化器能看到归一化本身对参数的影响。推理时则改用训练期间估计并固定的总体统计，使单个输入得到确定性输出。</p>
+<p>原论文把训练困难归因于内部激活分布随前层参数变化，即 internal covariate shift，并用 BN 提高学习率、加快收敛、减少对 Dropout 的依赖。ImageNet 上，BN-x5 用 14 倍更少训练步达到原 Inception 的 72.2% 单 crop top-1 验证准确率。</p>
+<p>但“BN 有效的原因就是消除 ICS”不是同等牢固的结论。后续 Santurkar 等人的 NeurIPS 2018 论文认为，分布稳定性与 BN 的成功关系有限，更重要的现象是优化面及其梯度行为更平滑。因此本页同时学习原始算法和机制解释的演化。</p>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#abstract1" target="_blank" rel="noopener">英文原文·摘要 ↗</a></p></section>
+<section class="note"><h3 id="n-1">1 引言：从 SGD 到内部协变量偏移（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么前层参数的小变化会让后层训练困难？这种问题与 sigmoid 饱和、学习率和初始化有什么关系？</div>
+<div class="note-pre"><b>先补一点背景：mini-batch SGD 与子网络输入。</b><p>SGD 用 mini-batch 估计全量梯度。对于 \(\ell=F_2(F_1(u,\Theta_1),\Theta_2)\)，后层 \(F_2\) 的输入分布由 \(\Theta_1\) 决定；训练更新 \(\Theta_1\) 后，后层面对的数据分布随之变化。作者把这种内部节点分布在训练中的变化称为 ICS，并推测固定各层输入分布会让子网络更容易学习。</p></div>
+<p>饱和非线性给这个叙述一个具体例子。sigmoid 为 \(g(x)=1/(1+e^{-x})\)，当 \(|x|\) 很大时 \(g'(x)\) 接近 0。前层变化若把许多激活推入饱和区，梯度就会变小。ReLU、谨慎初始化和较小学习率是已有缓解方法，作者希望用主动归一化进一步减少这一限制。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>ICS 是作者对训练现象的定义和解释框架，不等于已经证明它是收敛慢的唯一原因。后续研究正是对这个因果解释提出修正。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S1" target="_blank" rel="noopener">英文原文 §1 ↗</a></p></section>
+<section class="note"><h3 id="n-2">2 为什么不能在网络外简单做一次归一化（原文 §2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>全量白化为什么昂贵？如果更新参数时没有把归一化统计对参数的依赖算进去，会发生什么？</div>
+<p>完整白化要计算协方差矩阵及其逆平方根，既昂贵又引入完整训练集统计。更重要的是，若把归一化当作优化过程之外的固定预处理，梯度下降就看不到参数如何改变统计量。</p>
+<p>论文用偏置 \(b\) 展示失败：令 \(x=u+b\)，归一化为 \(\hat x=x-E[x]\)。若梯度计算忽略 \(E[x]\) 对 \(b\) 的依赖，参数更新可能被后续重新归一化完全抵消，甚至让偏置持续增长而损失不变。这说明问题不是“有没有减均值”，而是归一化必须与参数更新使用同一个可微计算图。</p>
+<p>因此作者需要一种在每次 mini-batch 训练中可以计算、能够反向传播、又不必求完整协方差逆的变换。逐特征独立归一化就是降低成本的第一个简化。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>BN 的 mini-batch 统计不是近似训练之外的一次预处理，而是当前前向计算的一部分；忽略统计量依赖会改变优化问题的行为。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S2" target="_blank" rel="noopener">英文原文 §2 ↗</a></p></section>
+<section class="note"><h3 id="n-3">3 BN 变换：归一化后为什么还要学缩放和偏移（原文 §3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>每个通道在 mini-batch 上怎样变成均值 0、方差 1？固定成这个分布会不会损失网络表达能力？</div>
+<p>对 mini-batch \(\mathcal B=\{x_1,\ldots,x_m\}\) 的一个标量通道，算法计算：</p>
+<div class="formula">$$\mu_{\mathcal B}=\frac1m\sum_{i=1}^{m}x_i,\qquad \sigma_{\mathcal B}^2=\frac1m\sum_{i=1}^{m}(x_i-\mu_{\mathcal B})^2,$$</div>
+<div class="formula">$$\hat x_i=\frac{x_i-\mu_{\mathcal B}}{\sqrt{\sigma_{\mathcal B}^2+\epsilon}},\qquad y_i=\gamma\hat x_i+\beta.$$</div>
+<p>\(\epsilon\) 防止方差为 0 时除零。忽略 \(\epsilon\)，归一化值在 mini-batch 上满足 \(\sum_i\hat x_i=0\) 和 \(\frac1m\sum_i\hat x_i^2=1\)。每个通道有自己的 \(\gamma,\beta\)，因此每个激活只增加两个可学习参数。</p>
+<p>仅归一化会限制表示，例如把 sigmoid 输入约束在较线性的区域。若某层确实需要原尺度，理论上可取 \(\gamma=\sqrt{\operatorname{Var}[x]}\)、\(\beta=E[x]\) 恢复原激活，所以 BN 变换保留了恒等恢复的可能性。</p>
+<p><b>一个手算例子（推算）。</b>某通道的 batch 为 \([1,2,3]\)，则均值为 2、方差为 \(2/3\)。忽略 \(\epsilon\)，归一化后为 \([-\sqrt{1.5},0,\sqrt{1.5}]\)。若 \(\gamma=2,\beta=1\)，输出就是 \([1-2\sqrt{1.5},1,1+2\sqrt{1.5}]\)。每个样本的结果依赖同批其他样本，这正是训练时正则化噪声和推理时需要固定统计的来源。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>\(\gamma,\beta\) 能恢复尺度不等于 BN 什么都没做；训练过程中统计量和反向传播路径已经改变。也不能把总体分布、mini-batch 分布和单个样本的值混为一谈。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S3" target="_blank" rel="noopener">英文原文 §3 与算法 1 ↗</a></p></section>
+<section class="note"><h3 id="n-4">4 训练、推理与卷积：同一个 BN 的三种实现视角（原文 §3.1–3.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么推理不能继续看当前 batch？总体方差怎样从训练 batch 估计？卷积网络为什么要把空间位置也并入统计？</div>
+<p>训练时，BN 的输出依赖整个 mini-batch，并通过均值和方差反向传播。推理希望输出只由当前输入确定，因此使用训练期间估计并固定的总体均值和方差：</p>
+<div class="formula">$$\hat x=\frac{x-E[x]}{\sqrt{\operatorname{Var}[x]+\epsilon}}.$$</div>
+<p>论文给出的无偏方差估计为 \(\operatorname{Var}[x]=\frac{m}{m-1}E_{\mathcal B}[\sigma_{\mathcal B}^2]\)，也可用移动平均跟踪训练过程。推理时均值、方差、\(\gamma,\beta\) 全部固定，所以 BN 可以折叠成一个线性变换。</p>
+<p>在仿射层后接非线性的网络中，论文通常归一化 \(Wu+b\) 再进入激活。由于均值相减会消除常数 \(b\)，原层偏置变得多余，其角色由 \(\beta\) 接管，于是可写成 \(g(\operatorname{BN}(Wu))\)。</p>
+<p>卷积要求同一特征图在不同空间位置共享变换。若 batch 大小为 \(m\)、特征图为 \(p\times q\)，一个通道的有效统计集合大小为 \(m'=m\cdot p\cdot q\)；每个特征图只学习一对 \(\gamma,\beta\)，而不是每个空间位置各一套。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>训练 batch 方差与推理总体方差的处理不同；小 batch 会引入更噪声的统计。把训练接口直接用于单样本推理，会重新引入对 batch 的依赖。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S3.SS1" target="_blank" rel="noopener">英文原文 §3.1 与算法 2 ↗</a> · <a href="https://arxiv.org/html/1502.03167#S3.SS2" target="_blank" rel="noopener">§3.2 ↗</a></p></section>
+<section class="note"><h3 id="n-5">5 更高学习率与正则化：原论文的机制论证到哪一步（原文 §3.3–3.4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么 BN 让权重尺度变化不那么危险？作者对 Jacobian 的推测是什么，mini-batch 噪声为什么可能帮助泛化？</div>
+<p>忽略数值稳定项的边界影响，正尺度缩放满足 \(\operatorname{BN}(Wu)=\operatorname{BN}((aW)u)\)。权重放大不会改变归一化输出，因此 BN 让训练对参数绝对尺度更有韧性。论文还指出权重越大，对应梯度会越小，这有助于限制参数无限增长。</p>
+<p>作者进一步猜想，若相邻层输入近似高斯、不相关且映射局部近似线性，单位协方差会促使 Jacobian 的奇异值接近 1，从而稳定梯度传播。但原文明说真实变换不一定线性，激活也不一定高斯或独立，所以这是一种待研究的解释，不是定理。</p>
+<p>训练样本与同批其他样本共同决定输出，使单个样本的表示带有 batch 相关噪声。作者在实验中发现这可改善泛化，因而一些网络可以减少或移除 Dropout。这里的正则化来自随机统计，而不是 \(\gamma,\beta\) 本身。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>“尺度不变”和“Jacobian 良好”有不同的证明强度；后者带有强假设。后续对 ICS 的质疑也不会推翻 BN 能训练这一事实，而是改变我们解释它的方式。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S3.SS3" target="_blank" rel="noopener">英文原文 §3.3 ↗</a> · <a href="https://arxiv.org/html/1502.03167#S3.SS4" target="_blank" rel="noopener">§3.4 ↗</a></p></section>
+<section class="note"><h3 id="n-6">6 实验：从 MNIST 激活到 ImageNet 训练配方（原文 §4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>BN 是否只让曲线更漂亮？14 倍加速只增加 BN 就能得到吗，作者还同时改了哪些训练条件？</div>
+<p>MNIST 实验使用三层各 100 单元的 sigmoid 全连接网络，batch 60，训练 50k 步。BN 版测试准确率上升更快，最后一个隐藏层输入的均值和方差也更稳定。这个观察与 ICS 叙述一致，但单个网络和数据集不能独立证明普遍因果。</p>
+<p>ImageNet 实验使用修改版 Inception，约 13.6M 参数，batch 32，以单 crop top-1 验证准确率评估。BN 放在每个非线性之前，但 BN-x5 还同时提高学习率、调整 Dropout 与 L2、加速学习率衰减、移除局部响应归一化、加强 shuffle 并减少图像扰动。因此“14 倍”属于整套 BN 配套训练配方，不是单独插入一个层的纯对照。</p>
+<div class="table-wrap"><table><caption>原文 §4.2 的训练设置与结果；72.2% 是原 Inception 达到的水平</caption><thead><tr><th scope="col">模型</th><th scope="col">关键设置</th><th scope="col">结果</th></tr></thead><tbody><tr><td>Inception</td><td>初始学习率 0.0015</td><td>31M 步达到 72.2%</td></tr><tr><td>BN-Baseline</td><td>仅加入 BN</td><td>不到一半步数达到 72.2%</td></tr><tr><td>BN-x5</td><td>学习率 0.0075 及配套修改</td><td>达到 72.2% 所需步数少 14 倍</td></tr><tr><td>BN-x30</td><td>学习率 0.045</td><td>6M 步达到 74.8%；初期反而较慢</td></tr><tr><td>BN-x5-Sigmoid</td><td>以 sigmoid 替换 ReLU</td><td>69.8%；无 BN 对照停留在随机水平</td></tr></tbody></table></div>
+<p>BN-x30 初期更慢但最终更高，说明“大学习率越快越好”也不成立。 sigmoid 对照则支持 BN 能帮助饱和非线性训练，因为无 BN 的 Inception 没有超过 1/1000 的随机准确率。</p>
+<p>最后的集成使用 6 个 BN-x30 变体，报告 ImageNet top-5 验证错误 4.9%、测试错误 4.82%。这是多模型集成结果，不能与前文单网络准确率混作一个指标。</p>
+<div class="note-warn"><b>结果的份量：</b>BN-Baseline 与完整配方分开很重要；学习率、正则化、数据顺序和增强同时变化，使 14 倍不能全部归因于归一化公式。验证与测试、单模型与集成也必须分别报告。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 与图 1 ↗</a> · <a href="https://arxiv.org/html/1502.03167#S4.SS2" target="_blank" rel="noopener">§4.2 与图 3–4 ↗</a></p></section>
+<section class="note"><h3 id="n-7">7 结论：算法贡献和机制解释可以分开（原文 §5）</h3>
+<p>原论文的持久贡献是一种可微、可嵌入网络、适用于 mini-batch 的归一化变换：训练时学习统计与仿射参数，推理时固定统计，卷积时跨空间共享通道统计。它带来更高学习率容忍度、更快训练和对饱和非线性的支持。</p>
+<p>作者也留下了 RNN、领域适应和理论分析等开放方向。后续研究需要回答的并不只是“ICS 有没有减少”，还包括梯度可预测性、优化面、batch 噪声、权重尺度和数据顺序怎样共同影响训练。</p>
+<div class="note-warn"><b>一句话收束：</b>BN 的算法与实验可以被直接核验；“它为什么有效”则应允许多个机制解释接受后续证据检验。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1502.03167#S5" target="_blank" rel="noopener">英文原文 §5 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">后来怎么样了</h3>
+<p>Santurkar、Tsipras、Ilyas 和 Madry 在 <a href="https://arxiv.org/abs/1805.11604" target="_blank" rel="noopener">How Does Batch Normalization Help Optimization?</a>（NeurIPS 2018）中直接检验流行的 ICS 解释，报告层输入分布稳定性与 BN 的成功关系有限，并把注意力转向更平滑的优化面及更可预测、稳定的梯度行为。这使“减少 ICS”更适合作为原论文的历史动机，而不是最终机制定论。</p>
+<p>这一后续也展示了本技能需要保留的科学阅读方式：原论文提出的机制、其实验直接显示的现象、后续工作支持或反对的解释，是三层不同证据。否定一个因果解释并不要求否定 BN 的工程价值。</p>
+</section>
+</div>
+<h2 id="authors">作者</h2><p>作者为 Google 的 Sergey Ioffe 与 Christian Szegedy。本页只记录论文署名，不补充未经核验的个人背景。</p>
+<h2 id="impact">影响力</h2><ul><li><b>发表</b>：arXiv 首版 2015-02-11，当前解析的 v3 为 2015-03-02。</li><li><b>影响</b>：BN 成为后续深度学习框架的标准归一化组件；本页引用数见 Semantic Scholar 快照。</li><li><b>机制修正</b>：NeurIPS 2018 的后续研究对 ICS 因果解释提出系统质疑，并强调优化面平滑。</li></ul>
+<h2 id="more">延伸阅读</h2><ul><li><a href="test-universal-transformer.html">Universal Transformer Test</a>、<a href="test-vllm.html">vLLM Test</a>、<a href="test-xpos.html">xPos Test</a></li><li><a href="../index.html">返回论文书架</a></li></ul>
+<p class="license-note">本页为测试分类中的中文精读笔记，不是全文翻译。所有图均为本站自绘内容，没有转载原论文图片。数字与结论以 <a href="https://arxiv.org/abs/1502.03167" target="_blank" rel="noopener">原论文</a>及所引后续论文为准。</p>
+</main></div><footer class="site-footer">Research Atlas · 论文精读</footer></body>
+</html>

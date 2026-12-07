@@ -664,6 +664,19 @@ window.ATLAS_REGISTRY = {
       "lanes": [],
       "milestones": [],
       "compare_fields": []
+    },
+    {
+      "id": "test",
+      "title": "测试分类：精读流程验收",
+      "short": "测试分类",
+      "overview": "papers/overview-test.html",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "用于验收写作流程的隔离分类：一篇按原论文重写的站内文章，以及一篇此前没有本站条目的新文章。",
+      "reading_order": ["test-rope", "test-retnet", "test-ut", "test-xpos", "test-vllm", "test-batchnorm"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
     }
   ],
   "nodes": [
@@ -5885,6 +5898,138 @@ window.ATLAS_REGISTRY = {
       "page": "papers/loop-distill.html",
       "reading": "papers/loop-distill.html",
       "tldr": "作者发现，从 AR 模型改造来的块扩散模型里，[MASK] 位置的表示在第 1 层被大幅改写后就几乎不再变化；Loop-Distill 在训练时用同一套权重让 2–3 个浅层各多算几遍当教师，只在教师损失更低时把学生的单次前向往它靠。推理结构完全不变，在两个 30B-A3B MoE 模型、13 个评测上平均高约 2 分，batch size 1 时吞吐高约 11%；这是一篇尚未评审的匿名投稿。"
+    },
+    {
+      "id": "test-rope",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "RoPE Test",
+      "full_title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+      "authors": ["Jianlin Su", "Yu Lu", "Shengfeng Pan", "Ahmed Murtadha", "Bo Wen", "Yunfeng Liu"],
+      "org": "追一科技",
+      "date": "2021-04",
+      "venue": "Neurocomputing 2024（arXiv 2021-04）",
+      "arxiv": "2104.09864",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/2104.09864" },
+        { "label": "Code", "url": "https://github.com/ZhuiyiTechnology/roformer" },
+        { "label": "站内原精读页", "url": "https://suckl.github.io/research-atlas/papers/roformer.html" }
+      ],
+      "page": "papers/test-roformer.html",
+      "reading": "papers/test-roformer.html",
+      "tldr": "测试重写：RoPE 按位置旋转 query 与 key 的二维子向量，使注意力点积自然只依赖相对位置；它不增加可学习参数，但相对位置形式并不自动保证超出训练长度仍然可靠。",
+      "tags": ["流程验收", "位置编码", "RoPE", "独立重写"]
+    },
+    {
+      "id": "test-retnet",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "RetNet Test",
+      "full_title": "Retentive Network: A Successor to Transformer for Large Language Models",
+      "authors": ["Yutao Sun", "Li Dong", "Shaohan Huang", "Shuming Ma", "Yuqing Xia", "Jilong Xue", "Jianyong Wang", "Furu Wei"],
+      "org": "Microsoft Research / Tsinghua University",
+      "date": "2023-07",
+      "venue": "arXiv 预印本",
+      "arxiv": "2307.08621",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/2307.08621" },
+        { "label": "Code (TorchScale)", "url": "https://github.com/microsoft/torchscale" },
+        { "label": "项目说明", "url": "https://github.com/microsoft/unilm/tree/master/retnet" }
+      ],
+      "page": "papers/test-retnet.html",
+      "reading": "papers/test-retnet.html",
+      "tldr": "RetNet 用带因果衰减的 retention 取代 softmax 注意力，同一份计算可以写成训练用的并行形式、解码用的常数状态递归形式，以及长序列用的分块递归形式；论文报告了有竞争力的语言模型结果和更低的推理成本，但标题中的“Transformer 后继者”仍是研究主张。",
+      "tags": ["流程验收", "RetNet", "递归", "线性序列建模"]
+    },
+    {
+      "id": "test-ut",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "Universal Transformer Test",
+      "full_title": "Universal Transformers",
+      "authors": ["Mostafa Dehghani", "Stephan Gouws", "Oriol Vinyals", "Jakob Uszkoreit", "Łukasz Kaiser"],
+      "org": "University of Amsterdam / DeepMind / Google Brain",
+      "date": "2018-07",
+      "venue": "ICLR 2019",
+      "arxiv": "1807.03819",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/1807.03819" },
+        { "label": "OpenReview", "url": "https://openreview.net/forum?id=HyzdRiR9Y7" },
+        { "label": "站内原精读页", "url": "https://suckl.github.io/research-atlas/papers/universal-transformers.html" }
+      ],
+      "page": "papers/test-universal-transformer.html",
+      "reading": "papers/test-universal-transformer.html",
+      "tldr": "测试重写：UT 把同一个 Transformer 块在深度上反复调用，并用位置—步数嵌入和逐位置 ACT 支持可变深度；它的核心取舍是共享参数而不是共享计算，翻译上的参数对齐也不等于计算对齐。",
+      "tags": ["流程验收", "循环 Transformer", "ACT", "计算对齐"]
+    },
+    {
+      "id": "test-xpos",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "xPos Test",
+      "full_title": "A Length-Extrapolatable Transformer",
+      "authors": ["Yutao Sun", "Li Dong", "Barun Patra", "Shuming Ma", "Shaohan Huang", "Alon Benhaim", "Vishrav Chaudhary", "Xia Song", "Furu Wei"],
+      "org": "Microsoft",
+      "date": "2022-12",
+      "venue": "ACL 2023",
+      "arxiv": "2212.10554",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/2212.10554" },
+        { "label": "ACL Anthology", "url": "https://aclanthology.org/2023.acl-long.816/" },
+        { "label": "Code (TorchScale)", "url": "https://github.com/microsoft/torchscale" }
+      ],
+      "page": "papers/test-xpos.html",
+      "reading": "papers/test-xpos.html",
+      "tldr": "xPos 在 RoPE 的旋转上加入逐维指数衰减，并在推理时配合块式因果注意力；LeX 在论文的 1024 训练、4096 外推设置中持续降低困惑度，但消融表明 xPos 单独仍会退化，BCA 是关键组成。",
+      "tags": ["流程验收", "xPos", "长度外推", "BCA"]
+    },
+    {
+      "id": "test-vllm",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "vLLM Test",
+      "full_title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+      "authors": ["Woosuk Kwon", "Zhuohan Li", "Siyuan Zhuang", "Ying Sheng", "Lianmin Zheng", "Cody Hao Yu", "Joseph E. Gonzalez", "Hao Zhang", "Ion Stoica"],
+      "org": "UC Berkeley / Stanford / Anyscale",
+      "date": "2023-09",
+      "venue": "SOSP 2023",
+      "arxiv": "2309.06180",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/2309.06180" },
+        { "label": "Code", "url": "https://github.com/vllm-project/vllm" },
+        { "label": "站内原精读页", "url": "https://suckl.github.io/research-atlas/papers/vllm.html" }
+      ],
+      "page": "papers/test-vllm.html",
+      "reading": "papers/test-vllm.html",
+      "tldr": "测试重写：vLLM 用逻辑块到物理块的映射按需管理 KV，并通过共享、写时复制、抢占和自定义内核把显存节省转成并发与吞吐；收益依赖内存瓶颈和负载，分页注意力自身还有额外内核开销。",
+      "tags": ["流程验收", "vLLM", "PagedAttention", "系统"]
+    },
+    {
+      "id": "test-batchnorm",
+      "track": "test",
+      "kind": "paper",
+      "lane": "",
+      "title": "BatchNorm Test",
+      "full_title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+      "authors": ["Sergey Ioffe", "Christian Szegedy"],
+      "org": "Google",
+      "date": "2015-02",
+      "venue": "ICML 2015",
+      "arxiv": "1502.03167",
+      "links": [
+        { "label": "arXiv", "url": "https://arxiv.org/abs/1502.03167" },
+        { "label": "PMLR", "url": "https://proceedings.mlr.press/v37/ioffe15.html" },
+        { "label": "后续机制研究", "url": "https://arxiv.org/abs/1805.11604" }
+      ],
+      "page": "papers/test-batchnorm.html",
+      "reading": "papers/test-batchnorm.html",
+      "tldr": "BatchNorm 在训练时用 mini-batch 统计归一化并学习缩放和偏移，推理时固定总体统计；原论文用 internal covariate shift 解释加速，后续研究则把主要机制转向优化面平滑，算法贡献与因果解释需要分开。",
+      "tags": ["流程验收", "BatchNorm", "优化", "非 Transformer"]
     }
   ],
   "edges": [

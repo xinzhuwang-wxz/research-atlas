@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Universal Transformer Test：深度循环与动态停止精读</title>
+<meta name="description" content="Universal Transformer 独立重写与深度复核：深度权重共享、位置与步数嵌入、ACT 算例和实现、六组实验、图灵完备假设及后续循环模型。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="test" data-node="test-ut">
+<header id="site-header"></header>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 测试分类 · 站内重写</div>
+  <h1>Universal Transformer Test：同一个块为什么要算很多遍</h1>
+  <p class="en-title" lang="en">Universal Transformers</p>
+  <div class="paper-authors" lang="en">Mostafa Dehghani<sup>1,*,†</sup>, Stephan Gouws<sup>2,*</sup>, Oriol Vinyals<sup>2</sup>, Jakob Uszkoreit<sup>3</sup>, Łukasz Kaiser<sup>3</sup></div>
+  <div class="paper-affil"><sup>1</sup> University of Amsterdam　<sup>2</sup> DeepMind　<sup>3</sup> Google Brain　<sup>*</sup> 共同一作　<sup>†</sup> 工作完成于 Google Brain</div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/1807.03819" target="_blank" rel="noopener">arXiv 1807.03819 ↗</a><a class="pill" href="https://openreview.net/forum?id=HyzdRiR9Y7" target="_blank" rel="noopener">ICLR 2019 ↗</a><a class="pill" href="https://github.com/tensorflow/tensor2tensor/blob/master/tensor2tensor/models/research/universal_transformer.py" target="_blank" rel="noopener">官方代码 ↗</a><a class="pill" href="universal-transformers.html">站内原精读页</a></div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note">本页用于检验技能的深度复核流程；Test 仅用于区分测试页。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">本页按原论文和附录展开 UT。核心问题不是“循环是否更先进”，而是共享参数、计算量、动态深度和泛化之间怎样交换。图均为本站自绘，推算数字会明确标注。</p>
+<div id="notes-body">
+<section class="note">
+<h3 id="n-0">0 导读：把参数数量和计算次数拆开</h3>
+<p>Universal Transformer（UT）保留 Transformer 每层内部的自注意力和位置并行，却把一叠参数各异的层换成一个共享块，在深度方向反复调用。这样模型可以在不增加参数的情况下增加顺序计算，并且因为每一步共享权重，训练后仍能改变调用次数。</p>
+<p>作者还加入逐位置动态停止（ACT），让不同位置使用不同循环深度；并在有限精度、足够记忆和步数可随输入增长的假设下讨论图灵完备。实验从 bAbI、主谓一致、LAMBADA 到算法、程序执行和翻译。最重要的阅读尺子是：<b>参数对齐不等于计算对齐</b>。翻译中 UT base 与 Transformer base 参数相近，但按官方配置推算，前者每 token 计算约为后者 4 倍。</p>
+<p>读完本页应能写出 UT 的一步，解释步数嵌入与 ACT 余量，判断六组实验各自能证明什么，并说明“图灵完备”为什么不是“任何算法都能被训练出来”。</p>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#abstract1" target="_blank" rel="noopener">英文原文·摘要 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-1">1 引言：固定层数丢掉了哪种归纳偏置（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>Transformer 已经解决 RNN 训练难以并行的问题，作者为什么还要把循环找回来？他们希望恢复的是时间递归，还是另一种结构性质？</div>
+<div class="note-pre"><b>先补一点背景：两种循环方向。</b><p>RNN 在位置 \(t\) 用同一函数把 \(h_{t-1}\) 和 \(x_t\) 更新为 \(h_t\)，所以序列方向必须逐个计算。Transformer 每层让所有位置并行交换信息，但各层参数不同，顺序步数由固定层数决定。UT 保留每层内部的并行，只把跨层计算换成同一个块的重复调用。</p></div>
+<p>作者关注的是 RNN 倾向于学到“重复执行同一条更新规则”的归纳偏置。对于复制、反转或逻辑推理，如果规则与长度无关，测试序列变长仍可使用同一规则；固定层数且每层独立的 Transformer 缺少这种结构倾向。这里的归纳偏置不是准确率保证，而是模型更容易选择某类解法的先验。</p>
+<p>UT 还借鉴 Neural GPU、Neural Turing Machine 和 Stack RNN 的经验：这些模型在长度变化的算法任务上更自然。作者的方案同时保留全局感受野，因为每个循环步都能通过注意力读取所有位置的上一步状态，而不是只读一个固定向量。</p>
+<div class="dia"><div class="dia-title">示意图：三种结构各自重复什么</div><div class="dia-flow"><div class="dia-box">RNN<br>沿序列复用 f</div><span>／</span><div class="dia-box">Transformer<br>沿深度堆 W₁…Wᴸ</div><span>／</span><div class="dia-box enc">UT<br>沿深度复用同一个 B</div></div><div class="dia-note">本站依据原文图 1 自绘。UT 的每一步仍让全部位置并行计算。</div></div>
+<div class="note-warn"><b>容易读偏的地方：</b>Universal 指计算通用，不是万能；深度循环也不消除自回归解码的外层逐 token 循环。作者在引言里还明确说 ACT 在机器翻译上略损效果，因此 ACT 不是无条件的改进。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S1" target="_blank" rel="noopener">英文原文 §1 与图 1 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-2">2 模型：一步怎样更新整份表示（原文 §2.1、附录 A）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 的共享块具体包含哪些计算？为什么同一块在不同循环步仍能执行不同操作？编码器和解码器各是什么样？</div>
+<p>输入为 \(H^0\in\mathbb R^{m\times d}\)，每一行是一个位置的嵌入。第 \(t\) 步先加位置—步数嵌入 \(P^t\)，再做多头自注意力和转移函数，外面配残差、dropout 与 LayerNorm：</p>
+<div class="formula">$$A^t=\operatorname{LN}\left((H^{t-1}+P^t)+\operatorname{MHSA}(H^{t-1}+P^t)\right),$$</div>
+<div class="formula">$$H^t=\operatorname{LN}\left(A^t+\operatorname{Transition}(A^t)\right).$$</div>
+<p>注意力仍为 \(\operatorname{softmax}(QK^\intercal/\sqrt d)V\)，转移函数可以是逐位置两层全连接，也可以是深度可分离卷积。关键是这些参数没有步数下标：第 1 步和第 \(T\) 步共用同一套权重。</p>
+<div class="dia"><div class="dia-title">示意图：UT 的一个循环步</div><div class="dia-flow"><div class="dia-box">Hᵗ⁻¹</div><span>→</span><div class="dia-box reg">＋位置与步数 Pᵗ</div><span>→</span><div class="dia-box enc">自注意力＋残差/LN</div><span>→</span><div class="dia-box act">转移函数＋残差/LN</div><span>→</span><div class="dia-box">Hᵗ</div></div><div class="dia-note">本站依据原文图 2 与附录图 4 自绘。所有位置在同一步并行更新，Hᵗ 再送回同一块。</div></div>
+<h4>位置与步数嵌入</h4>
+<p>论文分别计算位置 \(i\) 和步数 \(t\) 的正弦信号并相加：</p>
+<div class="formula">$$P^t_{i,2j}=\sin(i\omega_j)+\sin(t\omega_j),\qquad P^t_{i,2j+1}=\cos(i\omega_j)+\cos(t\omega_j),$$</div>
+<p>其中 \(\omega_j=10000^{-2j/d}\)。取 \(d=4\)，位置 3 在第 1、2 步的高频第一维分别是 \(\sin3+\sin1\approx0.983\) 和 \(\sin3+\sin2\approx1.050\)（推算），所以同一块能分辨当前步数。这个加法也带来一个原文未讨论的边界：位置 3、步数 2 与位置 2、步数 3 的 \(P\) 完全相同，因此它并不唯一编码有序对 \((i,t)\)；实际输入状态仍不同。</p>
+<div class="callout code-note"><span class="callout-title">论文 vs 官方代码</span><p>tensor2tensor 的 <code>step_preprocess</code> 确实同时加入位置与步数信号，但默认步数信号是学习得到的嵌入，正弦形式只是选项。论文公式写成 post-norm，而相关官方默认配置继承 Transformer 的 pre-norm 约定。阅读论文和复现代码时应分别记录，不把两种布局混成一个公式。</p></div>
+<h4>解码与计算代价</h4>
+<p>解码器每步先做带因果掩码的自注意力，再对编码器最终状态做交叉注意力，最后执行同一个转移函数。训练时用 teacher forcing；生成时编码器只跑一次，解码器每产出一个词都要重新运行内部循环。</p>
+<p>共享只减少参数存储，不减少计算或反向传播需要的中间激活。一个块跑 \(T\) 次，就要承担 \(T\) 次块计算。它换来的是参数与深度脱钩、可按输入调整深度，以及重复规则的归纳偏置。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>UT 不是把训练变成免费多次使用；参数更少也不意味着吞吐更高。比较时必须分别写清参数量、每 token 计算、训练总计算、显存与数据量。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S2.SS1" target="_blank" rel="noopener">英文原文 §2.1 ↗</a> · <a href="https://arxiv.org/html/1807.03819#A1" target="_blank" rel="noopener">附录 A ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-3">3 ACT：停止概率、余量与真实计算（原文 §2.2、附录 C）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>循环次数是整数，模型怎样学习“再算一步还是停下”？最后一步超过阈值的概率怎样处理？逐位置停止是否真的节省批处理计算？</div>
+<div class="note-pre"><b>先补一点背景：Graves 的 ACT。</b><p>每一步由当前状态算出停止概率 \(h^n=\sigma(W_hs^n+b_h)\)。首次累计达到 \(1-\varepsilon\) 时停止；前面的步各拿自己的 \(h^n\)，停止步拿余量 \(R=1-\sum_{n<N}h^n\)。最终输出按 \(p^n\) 加权，思考代价为 \(N+R\)，可加到损失中鼓励更少计算。</p></div>
+<div class="formula">$$N=\min\{n:\textstyle\sum_{j=1}^{n}h^j\ge1-\varepsilon\},\qquad p^n=\begin{cases}h^n,&n&lt;N,\\R,&n=N.\end{cases}$$</div>
+<p>取阈值 0.99，某位置三步概率为 0.2、0.3、0.6。累计值依次为 0.2、0.5、1.1，所以第 3 步停止；余量为 0.5，而不是把最后的 0.6 全部使用。Graves 式输出为 \(0.2s^1+0.3s^2+0.5s^3\)，代价为 \(3+0.5=3.5\)（推算）。若一开始就是 0.995，则第 1 步停止、余量为 1、输出为 \(s^1\)。</p>
+<div class="dia"><div class="dia-title">示意图：三步算例中的概率、余量与累计值（推算）</div><div class="dia-row"><span class="lbl">逐步 h</span><div class="dia-track"><span class="dia-seg kv" style="flex:2">0.2</span><span class="dia-seg kv" style="flex:3">0.3</span><span class="dia-seg w" style="flex:6">本步 0.6</span></div></div><div class="dia-row"><span class="lbl">实际权重</span><div class="dia-track"><span class="dia-seg kv" style="flex:2">s¹ × 0.2</span><span class="dia-seg kv" style="flex:3">s² × 0.3</span><span class="dia-seg cmp" style="flex:5">s³ × 余量 0.5</span></div></div><div class="dia-note">最后一步越过阈值 0.99 后，只把余量 0.5 分给 s³，超出的 0.1 不使用。</div></div>
+<p>UT 给每个位置独立维护这套状态。已经停下的位置会复制结果，直到全部位置停止或达到最大步数。但附录 C 的批量实现仍对整份状态执行自注意力和转移函数，再把停止位置的输出冻结；因此实际批计算由最慢的位置决定，动态停止并不自动变成加速。</p>
+<div class="callout code-note"><span class="callout-title">附录实现与 Graves 原式的差异</span><p>附录代码用 <code>out ← w·new + (1-w)·out</code> 逐步插值。上面的三步例子在这种实现下权重为 0.07、0.15、0.5，总和只有 0.72（推算），不同于 Graves 的 0.2、0.3、0.5。代码另有 <code>accumulated</code> 选项才对应直接加权求和；被最大步数强制截停时也不会按同一分支补余量。这个差异直接影响“输出是什么”，不能只记高层口号。</p><p>官方默认阈值对应 <code>act_epsilon = 0.01</code>，最大步数可设为层数的 2 倍，停止单元偏置初始化为 1。代码还有 <code>0.01 × mean(N+R)</code> 的思考代价，编码器与解码器各计算一份；论文正文并未完整交代这些实现超参数。</p></div>
+<div class="note-warn"><b>容易读偏的地方：</b>论文报告的 ponder time 是每位置更新次数的均值，不是墙上时间；ACT 的主要价值是改变计算分配和正则化，而不是在这份实现里减少全部运算。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S2.SS2" target="_blank" rel="noopener">英文原文 §2.2 ↗</a> · <a href="https://arxiv.org/html/1807.03819#A3" target="_blank" rel="noopener">附录 C ↗</a> · <a href="https://arxiv.org/abs/1603.08983" target="_blank" rel="noopener">Graves ACT ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-4">4 bAbI：最好一次、平均表现与思考步数（原文 §3.1、附录 D–F）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 在多事实问答上提升有多大？主表选择哪种随机种子，动态停止与问题难度的相关性有多强？</div>
+<p>bAbI 有 20 个合成推理任务。作者把每条事实的词嵌入经学习的位置掩码加权求和，再把事实与问题作为 UT 的输入位置。评价为 20 个任务的平均错误率，以及错误率超过 5% 的失败任务数。</p>
+<div class="table-wrap"><table><caption>原文表 1：平均错误率 %，括号内为失败任务数；每列的“此前最好”来自不同论文</caption><thead><tr><th scope="col">模型</th><th scope="col">10K 单任务</th><th scope="col">10K 联合</th><th scope="col">1K 单任务</th><th scope="col">1K 联合</th></tr></thead><tbody><tr><td>此前最好</td><td>0.3（0/20）</td><td>2.9（1/20）</td><td>8.7（5/20）</td><td>12.4（11/20）</td></tr><tr><td>Transformer</td><td>15.2（10/20）</td><td>22.1（12/20）</td><td>21.8（5/20）</td><td>26.8（14/20）</td></tr><tr><td>UT</td><td>0.23（0/20）</td><td>0.47（0/20）</td><td>5.31（5/20）</td><td>8.50（8/20）</td></tr><tr><td>UT + ACT</td><td><b>0.21（0/20）</b></td><td><b>0.29（0/20）</b></td><td><b>4.55（3/20）</b></td><td><b>7.78（5/20）</b></td></tr></tbody></table></div>
+<p>主表来自 10 次不同初始化和按验证集选出的最好一次。附录 E 给出的十次均值及标准差依次是 0.73±0.89、1.12±1.62、6.34±3.32、11.21±6.65。最难的 1K 联合设置下，平均水平与此前最好 12.4 已很接近，波动也很大，所以不能把最好一次当成稳定期望。</p>
+<p>需要 1、2、3 条支持事实的任务平均思考步数分别为 2.3±0.8、3.1±1.1、3.8±2.2。注意力也会在后续步逐渐集中到相关事实。这支持“循环形成多跳式处理”的解释，但大步数标准差和作者对 Transformer 总是过拟合的说明都限制了因果结论。</p>
+<div class="note-warn"><b>结果的份量：</b>最好种子与平均值必须分开；外部“此前最好”不是同一训练管线；ACT 与难度是相关性证据。这里一个位置是一条事实，而不是一个词。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S3.SS1" target="_blank" rel="noopener">英文原文 §3.1 ↗</a> · <a href="https://arxiv.org/html/1807.03819#A5" target="_blank" rel="noopener">附录 E ↗</a> · <a href="https://arxiv.org/html/1807.03819#A6" target="_blank" rel="noopener">附录 F ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-5">5 主谓一致与 LAMBADA：难例、对照集与步数（原文 §3.2–3.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 在真实语言任务上是否也有优势？怎样区分“更难句子上的改进”“更多计算带来的改进”和“评价设置更简单”？</div>
+<h4>主谓一致</h4>
+<p>测试要求模型给语法正确的动词形式比错误形式更高概率，并按句中相反数量的干扰名词个数分档。UT 与 ACT 总体准确率均为 0.992，作者训练的 Transformer 为 0.962。5 个干扰名词时，UT+ACT 为 0.907，此前 Stack-RNN 最好为 0.880，差 0.027。</p>
+<div class="table-wrap"><table><caption>原文表 2 的节选：干扰名词越多，ACT 的相对优势越明显</caption><thead><tr><th scope="col">模型</th><th scope="col">0 个</th><th scope="col">3 个</th><th scope="col">5 个</th><th scope="col">全部</th></tr></thead><tbody><tr><td>此前 Stack-RNN</td><td>0.994</td><td>0.935</td><td>0.880</td><td>0.992</td></tr><tr><td>Transformer</td><td>0.973</td><td>0.917</td><td>0.883</td><td>0.962</td></tr><tr><td>UT</td><td>0.993</td><td>0.940</td><td>0.892</td><td>0.992</td></tr><tr><td>UT + ACT</td><td>0.994</td><td><b>0.944</b></td><td><b>0.907</b></td><td>0.992</td></tr></tbody></table></div>
+<p>不过论文没有给各档样本量或多次运行方差，而且 Transformer 在高难度档与 LSTM 类模型接近，主要差距来自简单句，不能简单解释成“它完全抓不住层级结构”。</p>
+<h4>LAMBADA</h4>
+<p>LAMBADA 要利用 4–5 句上下文预测最后一个词。语言模型设定直接计算目标词困惑度与准确率；阅读理解设定从上下文中选词，目标词 81% 会出现在前文，因而两种设定不能直接比较。</p>
+<div class="table-wrap"><table><caption>原文表 3：语言模型困惑度（括号内为准确率）；对照集与 LAMBADA dev/test 分开报告</caption><thead><tr><th scope="col">模型</th><th scope="col">对照集</th><th scope="col">dev</th><th scope="col">test</th><th scope="col">阅读理解 test 准确率</th></tr></thead><tbody><tr><td>Transformer</td><td>142（0.19）</td><td>5122（0.0）</td><td>7321（0.0）</td><td>0.3988</td></tr><tr><td>LSTM</td><td>138（0.23）</td><td>4966（0.0）</td><td>5174（0.0）</td><td>0.2007</td></tr><tr><td>UT 固定 6 步</td><td>131（0.32）</td><td>279（0.18）</td><td>319（0.17）</td><td>0.5216</td></tr><tr><td>UT 固定 8 步</td><td>129（0.32）</td><td>192（0.21）</td><td>202（0.18）</td><td>未报告</td></tr><tr><td>UT 固定 9 步</td><td>129（0.33）</td><td>214（0.21）</td><td>239（0.17）</td><td>未报告</td></tr><tr><td>UT + ACT</td><td>130（0.32）</td><td><b>134（0.22）</b></td><td><b>142（0.19）</b></td><td><b>0.5625</b></td></tr></tbody></table></div>
+<p>对照集上的困惑度都在 129–142，而 LAMBADA 上普通 Transformer/LSTM 达到数千，说明“普通文本建模”与“利用长上下文猜目标词”确实是两种能力。ACT 相对固定 6 步的改进在 dev/test 都出现，而不是只挑了一个数据划分。</p>
+<div class="dia"><div class="dia-title">示意图：LAMBADA dev 困惑度，ACT 不是简单增加固定步数</div><div class="dia-row"><span class="lbl">固定 6 步</span><div class="dia-track"><span class="dia-seg w" style="flex:279">279</span></div></div><div class="dia-row"><span class="lbl">固定 8 步</span><div class="dia-track"><span class="dia-seg w" style="flex:192">192</span><span class="dia-seg" style="flex:87"></span></div></div><div class="dia-row"><span class="lbl">固定 9 步</span><div class="dia-track"><span class="dia-seg w" style="flex:214">214</span><span class="dia-seg" style="flex:65"></span></div></div><div class="dia-row"><span class="lbl">ACT 平均 8.2 步</span><div class="dia-track"><span class="dia-seg kv" style="flex:134">134</span><span class="dia-seg" style="flex:145"></span></div></div><div class="dia-note">本站按原文表 3 重画；越短越好。ACT 的平均步数接近 8，但结果优于固定 8 和 9。</div></div>
+<p>ACT 模型平均走 8.2±2.1 步，所以作者专门训练固定 8、9 步对照；两者比 6 步好但仍不如 ACT。这个对照比只拿 ACT 对固定 6 步更有说服力。9 步又差于 8 步，也说明“越多越好”不成立。作者提出 ACT 可能有正则化作用，但这是解释而非单独验证的机制。</p>
+<div class="note-warn"><b>结果的份量：</b>阅读理解 test 上 UT+ACT 0.5625，对外部结果 0.5569 只差 0.0056，且无方差。计算量没有统一对齐；较公平的是平均步数接近的固定 8 步对照。上述数字属于 2018 年的小模型尺度。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S3.SS2" target="_blank" rel="noopener">英文原文 §3.2 ↗</a> · <a href="https://arxiv.org/html/1807.03819#S3.SS3" target="_blank" rel="noopener">§3.3 ↗</a> · <a href="https://arxiv.org/html/1807.03819#A4" target="_blank" rel="noopener">附录 D ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-6">6 算法与程序执行：改善长度泛化，不等于学会（原文 §3.4–3.5）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 在训练长度 40、测试长度 400 时表现如何？Learning to Execute 的分布内满分又能说明什么？</div>
+<p>复制、反转和整数加法都在长度 40 训练、长度 400 测试。UT 使用随机位置偏移鼓励学习相对规则。字符级准确率衡量单字符，序列级要求整串全对；长度 400 时两者不能混看。</p>
+<div class="table-wrap"><table><caption>原文表 4：字符级 / 序列级准确率；Neural GPU 使用了其他模型没有的课程学习</caption><thead><tr><th scope="col">模型</th><th scope="col">复制</th><th scope="col">反转</th><th scope="col">加法</th></tr></thead><tbody><tr><td>LSTM</td><td>0.45 / 0.09</td><td>0.66 / 0.11</td><td>0.08 / 0.0</td></tr><tr><td>Transformer</td><td>0.53 / 0.03</td><td>0.13 / 0.06</td><td>0.07 / 0.0</td></tr><tr><td>UT</td><td><b>0.91 / 0.35</b></td><td><b>0.96 / 0.46</b></td><td><b>0.34 / 0.02</b></td></tr><tr><td>Neural GPU（课程学习）</td><td>1.0 / 1.0</td><td>1.0 / 1.0</td><td>1.0 / 1.0</td></tr></tbody></table></div>
+<p>UT 明显优于两个失败基线，但加法整串全对只有 2%，所以长度泛化远未解决。论文没有报告测试时是否提高循环步数；而理论部分恰恰强调步数随输入增长，这是阅读这组结果时必须保留的未知。</p>
+<p>LTE 记忆任务中 UT 在 copy、double、reverse 上全部满分。程序求值中，UT 在 program 的序列级为 0.63（Transformer 0.29），control 为 1.0（Transformer 0.66），addition 两者均为 1.0。这里训练和测试使用同一长度与嵌套上界，考的是分布内执行，不是长度外推。</p>
+<p>附录 D.4 的一个例子能说明任务实际难度：程序先令 <code>j=8584</code>，循环 8 次每次加 920，再令 <code>b=1500+j</code>，最后打印 <code>b+7567</code>。按顺序得到 \(8584+8\times920=15944\)、\(b=17444\)，输出 \(17444+7567=25011\)（推算）。模型要从字符序列直接产生这个结果，中间没有显式推理提示。</p>
+<div class="note-warn"><b>原文内部要注意的地方：</b>正文把表 5、6 对应为程序求值和记忆，表注顺序却恰好相反；本页按任务名和表注阅读。正文“所有程序任务都大幅领先”也不准确，因为 addition 是并列满分。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S3.SS4" target="_blank" rel="noopener">英文原文 §3.4 ↗</a> · <a href="https://arxiv.org/html/1807.03819#S3.SS5" target="_blank" rel="noopener">§3.5 与表 4–6 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-7">7 翻译：0.9 BLEU 背后的参数与计算（原文 §3.6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 在 WMT14 英德上高 0.9 BLEU，是否意味着相同成本下更好？官方配置能让我们把这笔账算到哪一步？</div>
+<p>最好的 UT 使用全连接转移函数且不用 ACT。UT small 为 26.8，表中 Transformer base 为 28.0，Weighted Transformer base 为 28.4，UT base 为 28.9。表注说 base 模型参数量相同、在 8 张 P100 上以可比设置训练。</p>
+<div class="table-wrap"><table><caption>原文表 7：WMT14 En-De BLEU</caption><thead><tr><th scope="col">模型</th><th scope="col">BLEU</th><th scope="col">比较时应注意</th></tr></thead><tbody><tr><td>UT small</td><td>26.8</td><td>计算约等于 Transformer base，参数更少（按官方配置推算）</td></tr><tr><td>Transformer base</td><td>28.0</td><td>论文标注引自 Vaswani 等，但该数不在原论文中</td></tr><tr><td>Weighted Transformer base</td><td>28.4</td><td>不同模型与训练</td></tr><tr><td>UT base</td><td><b>28.9</b></td><td>参数约对齐 base，计算约为 base 的 4 倍（推算）</td></tr></tbody></table></div>
+<p>官方 <code>universal_transformer_base</code> 配置把共享块加宽到 \(d=1024\)、FFN 4096、16 头并运行 6 步。宽度从 Transformer base 的 512 翻倍，使矩阵运算约增至 4 倍；因此 UT base 的参数与 6 层 base 相近，但每 token 计算更接近 Transformer big。这个推算是依据官方配置，不是论文表 7 直接报告。</p>
+<div class="dia"><div class="dia-title">示意图：同样叫 base，对齐的轴不同</div><div class="dia-row"><span class="lbl">Transformer base</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">参数约 65M</span><span class="dia-seg cmp" style="flex:1">计算 1×</span></div></div><div class="dia-row"><span class="lbl">UT base</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">参数约 65M</span><span class="dia-seg cmp" style="flex:4">计算约 4×（推算）</span></div></div><div class="dia-note">本站示意图。共享避免参数随 6 步增长，却不会把 6 次块计算折叠成一次。</div></div>
+<p>按三种对齐方式，结论会变化：参数对齐时 UT base 高 0.9；计算约对齐时 UT small 比 base 低 1.2；与计算更接近的 Transformer big 比，UT 的优势主要变成省参数。论文没有报告 UT 的训练步数、时长或方差。</p>
+<p><b>独立复现提供了更精确的量尺。</b>Sparse Universal Transformer 论文在 WMT14 上报告：Transformer base 为 65M 参数、27.3 BLEU、6.04 亿 MACs；其 UT base 为 64M、29.3、19.98 亿 MACs；Transformer big 为 210M、29.3、20.90 亿 MACs。由此 UT 的计算约为 base 的 3.3 倍（推算），与 big 接近，质量和 big 相同而参数少得多。它与本页从官方配置得到的 4 倍推算方向一致，也再次说明最稳妥的优势是参数效率。</p>
+<div class="note-warn"><b>结果的份量：</b>共享参数带来的最稳妥结论是“用更少参数承载更多计算”，不是“同计算必更好”。其他任务没有同样完整的参数、计算和调参信息，不能拿翻译表替所有实验补证据。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S3.SS6" target="_blank" rel="noopener">英文原文 §3.6 与表 7 ↗</a> · <a href="https://arxiv.org/html/2310.07096#S3.T1" target="_blank" rel="noopener">Sparse UT 的独立复现 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-8">8 讨论与图灵完备：假设比结论更重要（原文 §4、附录 B）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>UT 与 RNN、Neural GPU 的关键差异是什么？为什么固定深度 Transformer 在论文假设下不通用，而 UT 可以？这和后来的其他图灵完备证明矛盾吗？</div>
+<p>固定步数时，UT 等价于所有层共享参数的 Transformer；只跑一步就是一个 Transformer 块。与普通 RNN 相比，UT 每一步能读取所有位置上一步的表示，记忆可随输入位置增长，而 RNN 的递归部分只有固定大小状态。</p>
+<p>附录 B 假设有限精度。固定层数 Transformer 的顺序步数不随输入长度增长；对于必须依次处理每个元素的函数，总能选择比层数更长的输入。UT 若让步数 \(T\) 随输入长度 \(n\) 增长，就不再受这个固定深度限制。权重共享使训练后改变 \(T\) 成为可能，不要求一定使用 ACT。</p>
+<p>作者还给出与 Neural GPU 的归约：忽略解码器，把自注意力加残差设为恒等映射，把转移函数设为卷积，再令 \(T=n\)，就得到 Neural GPU 式的重复更新。这是表达能力的构造，不保证梯度下降能找到这些参数。</p>
+<p>Pérez、Marinković 和 Barceló 在同届 ICLR 证明原版 Transformer 可图灵完备，但他们允许任意精度并使用硬注意力，还依赖解码器逐步生成；与 UT 附录的有限精度、单次固定深度前向假设不同。因此两组结论不是简单互相否定。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>图灵完备不等于可训练、样本高效或计算便宜。UT 的加法序列级准确率只有 0.02，正好说明“能表达”和“能学会”之间仍有距离。</div>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S4" target="_blank" rel="noopener">英文原文 §4 ↗</a> · <a href="https://arxiv.org/html/1807.03819#A2" target="_blank" rel="noopener">附录 B ↗</a> · <a href="https://arxiv.org/abs/1901.03429" target="_blank" rel="noopener">Pérez 等（2019）↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-9">9 结论：这篇论文留下的三个部件（原文 §5）</h3>
+<p>UT 把深度权重共享、位置—步数联合编码和逐位置动态停止放进同一个 Transformer。实验表明它在多种结构化任务上有竞争力，理论部分则把可变深度与计算通用联系起来。</p>
+<p>更持久的影响是提出了一组可拆解的问题：共享一次参数值多少计算；不同位置能否用不同深度；怎样让停止真正减少批量计算；怎样在大模型上同时管理参数、数据和推理成本。这些问题比某一个历史最佳分数更重要。</p>
+<p class="note-links"><a href="https://arxiv.org/html/1807.03819#S5" target="_blank" rel="noopener">英文原文 §5 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-impact">后来怎么样了</h3>
+<p><b>ALBERT：共享参数的正面与反面。</b><a href="https://arxiv.org/abs/1909.11942" target="_blank" rel="noopener">ALBERT</a>把跨层共享用于 BERT 式预训练，ALBERT-large 用 18M 参数而 BERT-large 为 334M；但它的消融也报告，宽度不变时共享全部层会使下游均分下降，且前馈共享贡献了大量损失。ALBERT 论文明确指出这与 UT 的观察不同。这个后续结果把“省参数”与“保持效果”分开，而不是只保留 UT 的正面叙述。</p>
+<p><b>PonderNet 与 Sparse UT：让停止更合理、真正省计算。</b>PonderNet 把停止步数写成概率分布并端到端学习。Sparse UT 则结合稀疏专家混合和 stick-breaking 停止，把停下的位置路由到空操作专家；它报告在形式语言任务上可减少约 50% 推理计算而几乎不损效果，并提供了上一节使用的独立 UT 复现。它们分别改进了“怎样学停止”和“停止后是否还算”。</p>
+<p><b>MoEUT：共享层在语言建模上的补全。</b>MoEUT 指出，简单加宽共享块来补参数会让计算过大，因此把前馈和注意力都换成专家混合，并按小组循环。其报告在 1.04B 参数规模上 C4 困惑度为 10.90，对比普通 Transformer 11.15，且计算与显存更低。这是比 UT 原实验更接近现代语言建模设置的证据。</p>
+<p><b>尺度变化与循环的回归。</b>GPT-2 论文把 UT 的 19% 作为 LAMBADA 此前语言模型准确率引用，而自己用 1.5B 参数和 40GB 网页文本达到 52.66%（加停用词过滤后 63.24%）。规模和数据的巨大差异使结构比较失去意义，但它提醒读者：UT 主表属于小模型时代。</p>
+<p>在本站分类中，<a href="mixture-of-recursions.html">Mixture-of-Recursions</a>让路由决定逐 token 深度并只计算活跃位置，正面回应了 UT 批量 ACT 仍计算停止位置的问题；<a href="iso-depth-scaling.html">Iso-Depth</a>估计训练计算对齐时一次循环约相当于 0.46 个独立块；<a href="smelt.html">SMELT</a>则在 MoE 的多项成本对齐后继续测量循环的净收益。这些后续是检验 UT 想法的新证据，不应反向当作 2018 年论文已经证明的内容。</p>
+</section>
+</div>
+<h2 id="authors">作者</h2>
+<p>Mostafa Dehghani 与 Stephan Gouws 为共同一作，其余作者为 Oriol Vinyals、Jakob Uszkoreit、Łukasz Kaiser。单位按正式版署名列为 University of Amsterdam、DeepMind 和 Google Brain；Dehghani 的脚注说明工作完成于 Google Brain。</p>
+<h2 id="impact">影响力</h2>
+<ul><li><b>发表</b>：ICLR 2019；arXiv 首版 2018-07，正式版补充了有限精度和动态停止实现等附录。</li><li><b>代码</b>：公开于已归档的 <a href="https://github.com/tensorflow/tensor2tensor" target="_blank" rel="noopener">tensorflow/tensor2tensor</a>，因此实现审阅需要记录所查分支。</li><li><b>后续</b>：ALBERT、Sparse UT、MoEUT 及本站的循环 Transformer 工作分别检验了共享、动态深度和计算对齐。</li></ul>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="universal-transformers.html">站内 Universal Transformer 原精读页</a></li><li><a href="test-roformer.html">RoPE Test</a>、<a href="test-retnet.html">RetNet Test</a></li><li><a href="reasoning-latent-thoughts.html">潜在思考</a>、<a href="looped-programmable-computers.html">循环 Transformer 作为可编程计算机</a></li><li><a href="../index.html">返回论文书架</a></li></ul>
+<p class="license-note">本页为测试分类中的中文精读笔记，不是全文翻译。所有示意图为本站自绘，没有转载原论文图片。数字与结论以 <a href="https://arxiv.org/abs/1807.03819" target="_blank" rel="noopener">原论文</a>、附录及所引官方代码为准。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>
