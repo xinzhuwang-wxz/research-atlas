@@ -35,6 +35,14 @@
 <p>报告提出的系统不只扩大视频量，还扩展材料、接触和结果覆盖；模型则从 Iris 的动作条件视频扩展到 Halo 的原生音视频。实时交互还要求及时显示结果、保留滚动历史，并将简短用户指令转成模型能使用的时间局部提示。</p>
 <div class="note-warn"><b>容易读偏的地方：</b>CoC 是作者组织系统与评测的概念，不是证明模型已经学到真实物理定律。视频中的“合理结果”仍需由可观察行为检验。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S1" target="_blank" rel="noopener">英文原文 §1 与图 1 ↗</a></p></section>
+<section class="note"><h3 id="n-1-usage">1A 先建立使用心智模型：输入、输出与外部控制循环</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>模型到底接收什么、产出什么？用户用键盘控制角色时，谁在读取键盘？生成机器人视频又是否等于直接驱动机器人？</div>
+<p>可以把系统看成一个“条件视频/音视频生成器”。<b>输入</b>包括初始帧或已经生成的音视频历史、当前逐帧控制信号、全局场景描述、时间局部事件提示，以及可选的角色参考图。<b>直接输出</b>是下一段视频和 Halo 中同步的音频 latent，经解码器恢复成画面和波形。它没有一个必须向外暴露的、带显式物理字段的“下一状态对象”；历史 latent 与运行时缓存承担了隐式状态的角色。</p>
+<div class="table-wrap"><table><caption>使用时的外部循环：模型位于循环中，但不是整个应用</caption><thead><tr><th scope="col">环节</th><th scope="col">谁来做</th><th scope="col">交给谁</th></tr></thead><tbody><tr><td>读取 WASD / IJKL、语言指令</td><td>Gradio/Studio 或你自己的外部应用</td><td>动作编码器与提示 Agent</td></tr><tr><td>把动作和事件映射到当前 chunk</td><td>动作编码器、EventAlign</td><td>因果学生模型</td></tr><tr><td>生成并解码下一段音视频</td><td>因果学生＋FantasyDecoder/其他解码器</td><td>浏览器显示与音频播放</td></tr><tr><td>保存历史、接收下一次控制</td><td>运行时与前端</td><td>下一轮模型输入</td></tr></tbody></table></div>
+<p>所以“我能不能用键盘控制”的答案是：<b>能通过官方前端用键盘给生成世界发控制信号</b>，不是模型本身变成了一个监听键盘的游戏引擎。官方 Gradio 用 WASD 移动、IJKL 调整视角，技能按钮或 Prompt Switch 则插入事件或切换场景。</p>
+<p>同理，机器人画面、车辆或角色动作都是模型生成的观察。若要让真实机器人运动，还需要外部策略/控制器把目标变成可执行动作，并在真实硬件上闭环校验。世界模型可用于预演、规划或评估候选后果，但仅凭生成视频不能直接得到安全可靠的电机命令。</p>
+<div class="note-warn"><b>最容易混淆的一点：</b>“支持多种下游任务”主要因为不同任务被表示成同一套条件生成接口：初始画面、历史、控制、文本和参考资产。共享接口不等于共享一个真实执行器；从生成观察到实际行动之间仍有额外的控制和验证层。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World#-gradio-demo" target="_blank" rel="noopener">官方 Gradio 使用说明 ↗</a> · <a href="https://arxiv.org/html/2612.05986v1#S4.SS1" target="_blank" rel="noopener">原文任务输入定义 ↗</a></p></section>
 <section class="note"><h3 id="n-2">2 相关工作：已有系统分别解决了哪一段（原文 §2）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>交互控制、事件时间对齐、物理监督、数据自适应和流式蒸馏分别已有怎样基础，ABot-World-0.5 把它们怎样组合？</div>
 <p>交互视频模型已经支持连续导航、文本事件和原生音频，也有系统通过显式引擎或三维状态维护场景。时间控制工作则把相机轨迹、连续动作或文本事件映射到指定片段。物理评测逐渐从视觉质量转向接触、形变、状态改变和干预后的差异。</p>
@@ -125,6 +133,23 @@
 <p>运行时，agent 根据当前帧、历史和指令生成局部事件及活动区间；若角色从街道进入室内，还可更新全局场景。EventAlign 再把事件区间映射到 Iris/Halo 的视频 latent 和 Halo 的音频 latent。</p>
 <div class="note-warn"><b>容易读偏的地方：</b>FantasyEvo 是离线提示规则优化，不是在用户操作时训练世界模型，也不能把模型本身不具备的物理能力靠更详细提示词补出来。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS7" target="_blank" rel="noopener">英文原文 §4.7 与图 7 ↗</a></p></section>
+<section class="note"><h3 id="n-9-agents">9A Agent 到底在训练谁：模型、提示规则与评估器要分开</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>模型先交给 Agent 生成 trace，再由 Agent 训练模型吗？Agent 本身又被怎样训练？RSI 与 FantasyEvo 里的“反馈”分别流向哪里？</div>
+<p>最短答案是：<b>世界模型通过生成目标做参数训练，Agent 主要承担评测、检索、数据规划和提示规则修订；报告没有描述用 Agent trace 直接反向训练一个通用 Agent。</b>两者通过“生成 rollout → 外部评分 → 改数据或规则 → 必要时再训练世界模型”连接。</p>
+<div class="table-wrap"><table><caption>不同组件的学习方式和反馈去向</caption><thead><tr><th scope="col">组件</th><th scope="col">做什么</th><th scope="col">怎样更新</th></tr></thead><tbody><tr><td>Iris / Halo 世界模型</td><td>根据历史、控制和文本生成音视频</td><td>在选定数据上按 flow matching、蒸馏等目标更新参数</td></tr><tr><td>Qwen 评估器</td><td>按 rubric 给抽帧结果打分</td><td>原文没有报告训练它；它是固定评测工具</td></tr><tr><td>RSI 数据 Agent</td><td>诊断能力缺口、选择或采集数据、调整混合</td><td>修订决策规则与配置；底层语言模型固定</td></tr><tr><td>FantasyEvo Prompt Agent</td><td>写全局场景、局部事件与时间区间</td><td>底层 Agent 固定；离线演化的是可复用提示 harness</td></tr></tbody></table></div>
+<p>在 RSI 中，世界模型生成的失败 rollout 会被评估器读出物理问题。Agent 再根据问题找有对应证据的真实、仿真或游戏片段，修改训练分布，然后世界模型重新训练。这个 trace 更像<b>数据干预记录</b>：目标能力、所选数据、成本、提升和回退，而不是把“Agent 的思维过程”当作标签直接监督模型。</p>
+<p>在 FantasyEvo 中，反馈流向提示规则而不是世界模型参数。开发集用来找提示问题，held-out 验证决定是否保留修改，最终规则冻结后在线使用。因而“物理打分高”不能单独证明 Agent 学会了物理；它可能只是在帮助选择更好的监督数据或更合适的文字条件。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>把模型放进 Agent 控制循环，不会自动让 Agent 或模型都端到端学习。必须看梯度或参数更新流向哪里、什么被持久化，以及评估是否参与最终测试。本文明确说最终 held-out 物理基准不参与 RSI 的数据和策略更新。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS4" target="_blank" rel="noopener">原文 RSI 反馈与策略更新 ↗</a> · <a href="https://arxiv.org/html/2612.05986v1#S4.SS7" target="_blank" rel="noopener">原文 FantasyEvo ↗</a></p></section>
+<section class="note"><h3 id="n-9-open">9B 开源到什么程度：能下载运行，不等于整套训练基建开放</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>Iris-5B 是否真的开放？能不能自己下载体验？论文里的 Halo、训练数据、RSI 和 FantasyEvo 基建是否也一并公开？</div>
+<div class="table-wrap"><table><caption>截至本页核查时的公开组件；未列出不代表永远不开源</caption><thead><tr><th scope="col">组件</th><th scope="col">公开情况</th><th scope="col">能用来做什么</th></tr></thead><tbody><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris" target="_blank" rel="noopener">Iris-5B</a></td><td>权重公开</td><td>下载因果模型、VAE、文本编码器及 FantasyDecoder 等配套权重</td></tr><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris-BiT" target="_blank" rel="noopener">Iris-BiT</a></td><td>双向教师权重公开</td><td>运行全片双向参考模型</td></tr><tr><td><a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">ABot-World 仓库</a></td><td>公开，标注 Apache 2.0</td><td>安装、Gradio/CLI 推理、六个交互示例、FantasyDecoder 等</td></tr><tr><td>Halo-30B</td><td>模型表中未列公开权重</td><td>当前公开材料主要提供报告与演示</td></tr><tr><td>训练语料与完整训练/RSI/FantasyEvo 基建</td><td>未见同等开放</td><td>不能直接据此复现完整数据生产、训练和规则演化管线</td></tr></tbody></table></div>
+<p>官方提供 Hugging Face 与 ModelScope 下载，以及 Gradio 启动命令：</p>
+<pre><code class="lang-py">hf download acvlab/ABot-World-0-5-5B-Iris --local-dir checkpoints/ABot-World-0-5-5B-Iris
+bash web_client/run.sh</code></pre>
+<p>因此，做后续研究时可以把公开 Iris 当作真实起点，而不是只看论文示意图；但要区分“能运行公开模型”“能复现报告中的训练结果”和“能改造整套数据基建”。公开仓库以推理、交互和解码组件为主，本次树状文件检查未找到完整的 PhysTracer、RSI 或 FantasyEvo 训练实现。第三方依赖仍需遵守仓库的 NOTICE 与对应许可。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>Apache 2.0 仓库、开放 Iris 权重、开放训练数据是三个不同层次。Halo 未公开、数据未开放，不妨碍你修改公开 Iris；但缺少训练管线和数据会影响你复现原训练配方。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">官方代码与使用文档 ↗</a> · <a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris" target="_blank" rel="noopener">Iris-5B 权重与文件 ↗</a></p></section>
 <section class="note"><h3 id="n-10">10 评测：319 个物理案例与 WBench 是两种证据（原文 §5.1）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>物理基准怎样把视频变成 0–100 分？它与公开 WBench Navigation 的比较分别能说明什么？</div>
 <p>自建物理基准有 319 个案例，分为碰撞、重力、NPC 接触、表面互动和长期记忆五个互斥维度。每个案例给出初始帧、控制、事件条件和要观察的现象，视频按 3 FPS 采样后交给 Qwen3.8-27B judge。</p>
@@ -161,6 +186,27 @@
 <p><b>评测范围仍有限。</b>当前主要是视频抽帧与模型 judge。更细时间分辨率、物理量、真实任务、反事实分支、陌生动作—材料组合和更长状态保持都需要另行验证。</p>
 <div class="note-warn"><b>一句话收束：</b>论文给出的是通往可靠物理智能的全栈证据，不是已经证明任意真实环境下都可依赖；真正的难点是把视频中的合理性变成可测量、可迁移、可用于决策的后果。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S6" target="_blank" rel="noopener">英文原文 §6 ↗</a></p></section>
+<section class="note"><h3 id="n-13-research">13A 从局限到改造：怎样在保留 Iris 能力的前提下引入力与对象状态</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果希望利用公开 Iris-5B，又能改善速度、物理一致性和资产管理，哪些改法有机制依据，哪些说法还太笼统？</div>
+<div class="note-pre"><b>先划清证据边界：</b>以下是把原论文局限、公开接口和 LIFT 等相关工作连接起来的研究设计建议，不是 ABot-World-0.5 已经实现或验证的功能。真正实施时仍需训练、消融和独立环境验证。</div>
+<h4>速度：可以设计快慢通道，但不能只“加一个快头”</h4>
+<p>报告的瓶颈同时存在于 DiT 去噪、历史 KV、解码和数据移动。新增一个快速输出头若仍需完整主干与解码，就不会自动降低延迟；若牺牲上下文或物理约束，还可能削弱长期稳定性。更合理的方向是区分慢速场景上下文和快速反应路径：缓存变化较慢的视觉/文本前缀，在接触或新事件到来时只刷新必要的状态和输出。</p>
+<p>这与 <a href="https://lift-policy.github.io/" target="_blank" rel="noopener">LIFT（Never Too Late for Force）</a>的“缓存慢速视觉语言前缀、在 chunk 内刷新反应式输出”在结构上相似，但两者输出不同：LIFT 输出机器人动作，Iris 输出视频。迁移的是计算路径和保留先验的思路，不是直接复制一个动作头。</p>
+<h4>物理：当前主要靠观测数据、视频评估和提示条件，不是显式力学仿真</h4>
+<p>PhysTracer 找到有可见物理后果的片段，Qwen 等评估器按视频表现打分，RSI 再调整数据与策略。它确实能学到碰撞、重力和材料响应的统计规律，但原文没有给出每个对象的真实质量、摩擦、接触力、应力张量或守恒约束。把结果写成文字提示也不会自动产生真实力。</p>
+<p>要引入“真正的力”，可以把六维末端力/力矩、触觉、深度、位姿、接触状态等作为额外输入或监督，而不是只生成一句“发生了碰撞”的文本。LIFT 提供了三个可参考的机制：最近力历史的因果记忆、零初始化交叉注意力、没有力数据时屏蔽该通道。这样可以让新通道在训练开始时对原模型输出贡献为零，尽量保留 Iris 已有能力。</p>
+<p>但 LIFT 的力用于修正 VLA 动作，而 Iris 需要生成视觉后果；你仍然要定义力怎样影响视频 latent、状态转移或外部求解器。仅把力向量拼到文本 embedding 上，并不能保证学到接触动力学。</p>
+<h4>流形与混合物理：先定义状态，再谈约束</h4>
+<p>“在隐空间加流形限制”只有明确了物理变量和允许集合才可执行。例如先表示对象位置、姿态、速度、接触关系和材料属性，再定义不可穿透、支撑关系、能量或动量约束，并用可微惩罚、投影层或外部求解器推进这些状态。若不知道 latent 各维对应什么物理量，泛称流形约束并不能阻止穿模。</p>
+<p>更实际的路线是原文讨论的混合系统：生成模型识别场景与资产，显式状态或求解器推进选定的接触/刚体动力学，生成器再渲染结果。求解器只需覆盖它确实能建模的部分，未识别或不可信的属性必须保留不确定性，不能假装精确。</p>
+<h4>资产与“内部/相互 tension”：视觉参考、注意力和物理应力是三件事</h4>
+<p>原文图 4 的正面、背面、侧面、面部等属于<b>提前准备并作为输入提供的角色参考资产</b>，帮助保持外观一致，不是模型在运行时自动生成的完整三维资产。官方 CLI 也明确区分 <code>--first-frame</code> 与 <code>--references</code> 目录。</p>
+<p>要让资产参与物理交互，可以在外观图之外准备几何、深度、质量、摩擦、弹性、关节和力限制等信息。对象中心表示可以把人、水、墙、箱子分别作为节点，把接触和作用关系作为边；对象内部的部件关系与对象之间的作用分别建模。例如“人踩水”需要人的足部位姿和速度、水的局部状态，以及二者接触边界的动量交换，而不是只给“人”和“水”各写一句提示。</p>
+<p>如果你说的 tension 是 <b>attention</b>，可以比较对象内部、对象之间和 chunk 时间上的注意力；如果指真正的拉伸/应力，则它需要网格、材料本构关系和力边界条件，注意力权重本身不是物理张力。当前 EventAlign 主要是文本到媒体区间的对齐，不等于已经完成对象内部或对象间物理建模。</p>
+<h4>建议的验证顺序</h4>
+<ol><li>先运行公开 Iris，固定场景、种子、控制与现有基准，保留原版输出。</li><li>用零初始化新通道加入一种额外模态，确认初始输出与原模型接近，再逐步训练。</li><li>分别做速度、物理、长期记忆和原有能力回退测试，避免只报告目标能力提高。</li><li>用共享初始状态的配对干预比较结果，并在独立仿真或真实环境中验证；生成轨迹之间的相互一致不能替代外部证据。</li></ol>
+<div class="note-warn"><b>一句话收束：</b>公开 Iris 让改造可行，但“加快头、加流形、加力、加资产”都只是方向。真正需要补齐的是状态定义、信息来源、保留原能力的初始化方式，以及独立可证伪的实验。</div>
+<p class="note-links"><a href="https://arxiv.org/abs/2607.14236" target="_blank" rel="noopener">LIFT 论文 ↗</a> · <a href="https://lift-policy.github.io/" target="_blank" rel="noopener">LIFT 官方方法与实验 ↗</a> · <a href="https://github.com/amap-cvlab/ABot-World#-fantasydecoder" target="_blank" rel="noopener">Iris 的参考资产与 CLI 接口 ↗</a></p></section>
 <section class="note"><h3 id="n-impact">结论与后续方向（原文 §7）</h3>
 <p>ABot-World-0.5 把 CoC 作为主线：PhysTracer 扩大物理事件覆盖，EventAlign 对齐局部语义和音视频区间，RSI 让反复失败指导数据与策略更新，蒸馏和 FantasyDecoder 支撑实时滚动，FantasyEvo 则把实时指令转成模型可用的条件。</p>
 <p>报告最有价值的经验不是“更大就一定更真实”，而是数据覆盖、模型容量、时间状态、运行时和评测必须共同设计。未来要检验的是这些改进能否在更长时程、更陌生条件和独立真实任务中持续成立。</p>
@@ -170,7 +216,7 @@
 <h2 id="authors">作者与贡献者</h2>
 <p>报告以 ABot-World Team 署名。原文 §8 按 Foundation Model、Data、Benchmark 和 Engineering 团队列出贡献者，并列 Mu Xu 与 Ning Guo 为项目赞助者；Fan Jiang、Hongyu Pan、Yilun Chen、Zhicheng Liu、Junnan Lai 等标记为相应团队 Tech Lead。本页不把团队署名改写成不完整的个人作者列表。</p>
 <h2 id="impact">影响力</h2>
-<ul><li><b>发表状态</b>：2026-12 技术报告；本页固定解读 arXiv v1，后续修订不自动并入。</li><li><b>公开材料</b>：<a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页</a>提供演示、扩展结果和相关研究入口。</li><li><b>引用</b>：页首使用项目生成的 Semantic Scholar 快照；新论文没有指标时不应手工补数。</li></ul>
+<ul><li><b>发表状态</b>：2026-12 技术报告；本页固定解读 arXiv v1，后续修订不自动并入。</li><li><b>公开材料</b>：<a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页</a>提供演示、扩展结果和相关研究入口。</li><li><b>开放范围</b>：<a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">代码与交互示例</a>及 Iris/Iris-BiT 权重公开；Halo 权重、训练数据和完整训练/RSI 基建未见同等公开。</li><li><b>引用</b>：页首使用项目生成的 Semantic Scholar 快照；新论文没有指标时不应手工补数。</li></ul>
 <h2 id="more">延伸阅读</h2>
 <ul><li><a href="../index.html">返回论文书架</a></li><li><a href="overview-interactive-world.html">交互世界模型分类总览</a></li><li><a href="https://yj-official.amap.com/" target="_blank" rel="noopener">高德云境：Phys AI Data 的数据内容与合作入口</a></li><li><a href="test-retnet.html">RetNet：固定状态递归的另一种视角</a></li><li><a href="test-vllm.html">vLLM：流式系统中的缓存与运行时权衡</a></li></ul>
 <p class="license-note">本页为中文精读笔记，并非全文翻译。关键图取自 arXiv v1 原文，保留原图号、来源链接且未做修改；原文未单独标注图件许可，按项目“无明确限制时原图优先”的约定用于论文解读。补充示意图另标本站自绘。数字与结论以 <a href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv v1</a>和官方项目页为准。</p>
