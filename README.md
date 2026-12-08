@@ -32,9 +32,12 @@
 - [扩散 LLM 路线总览](papers/overview-dllm.html)
 - [循环 Transformer 路线总览](papers/overview-looped.html)
 - [统一多模态路线总览](papers/overview-multimodal.html)
+- [交互世界模型总览](papers/overview-interactive-world.html)
 
 已有精读页（`papers/`）：
 
+- 交互世界模型：
+  - [ABot-World-0.5](papers/abot-world-0-5.html)：动作—物理后果—持续状态、AMAP 数据、EventAlign、RSI 与实时音视频生成
 - AI Infra：
   - [vLLM / PagedAttention](papers/vllm.html)，另附逐段对照原文的全文翻译
   - [FlashAttention](papers/flashattention.html)

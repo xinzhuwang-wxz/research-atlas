@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABot-World-0.5：用扩展数据与模型学习可靠物理因果</title>
+<meta name="description" content="ABot-World-0.5 逐节精读：Chain of Causation、PhysTracer、EventAlign、物理引导 RSI、渐进蒸馏、FantasyDecoder、FantasyEvo，以及数据和模型扩展实验。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script><script defer src="metrics.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script><script defer src="../assets/js/atlas.js"></script><script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="interactive-world" data-node="abot-world-0-5">
+<header id="site-header"></header><div class="layout"><nav class="toc" aria-label="目录"></nav><main class="content">
+<div class="paper-head">
+  <div class="kicker">论文精读 · 交互世界模型 · 技术报告</div><h1>ABot-World-0.5：让动作的后果成为下一步的条件</h1>
+  <p class="en-title" lang="en">ABot-World-0.5: Reliable Physical Intelligence via Scaling</p>
+  <div class="paper-authors" lang="en">ABot-World Team</div><div class="paper-affil">技术报告以 ABot-World Team 署名；项目页由 AMAP CV Lab 发布，完整贡献者名单按团队列在原文 §8。</div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv 2612.05986v1 ↗</a><a class="pill" href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页 ↗</a></div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note">本页依据 arXiv v1 和官方项目页撰写。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+<h2 id="notes">逐节精读</h2><p class="notes-intro">这篇技术报告部件很多，本页沿“为什么要物理因果 → 数据怎样构造 → 教师怎样学习 → 学生怎样实时生成 → 证据有多强”组织。所有图均为本站自绘示意图，本站计算标“推算”。</p><div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读：从“看起来像”到“后果可依赖”</h3>
+<p>ABot-World-0.5 关注的不是单段视频是否逼真，而是动作是否持续改变场景：脚进入水里应产生涟漪，角色离开支撑面应下落，物体被移动后应在后续镜头里保持新位置。一个结果又成为下一次动作的初始条件，作者把这串关系称为 <b>Chain of Causation（CoC，因果链）</b>。</p>
+<p>系统有两个主要版本：Iris-5B 生成动作条件视频，Halo-30B 用一个扩散 Transformer 联合生成同步视频与音频。报告试图同时扩展训练交互数据和模型容量，并用 PhysTracer、EventAlign、物理引导 RSI、渐进蒸馏、FantasyDecoder 和 FantasyEvo 连接数据、训练、部署与提示词。</p>
+<p>最值得读出的结论是：数据增加对两种模型都有帮助，但不同能力并不同步；局部接触可以靠数据追赶，多智能体反应与长期状态更依赖模型利用数据的能力。阅读时还要把作者自建物理基准、公开 WBench 对比和实时性能三种证据分开。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#abstract1" target="_blank" rel="noopener">英文原文·摘要 ↗</a></p></section>
+<section class="note"><h3 id="n-1">1 引言：Chain of Causation 到底要求什么（原文 §1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>交互世界模型与普通视频生成有什么差别？为什么正确响应一次动作仍不够，物理结果为什么还要进入后续状态？</div>
+<p>普通视频模型主要根据文字或参考图生成片段；交互世界模型还要根据用户最新动作和历史场景生成下一观察。于是输出不只是观看内容，而是用户下一步决策的依据。若角色穿过障碍、碰撞声提前出现、物体位置在镜头回归后改变，用户就无法根据预测后果行动。</p>
+<p>作者用 CoC 把要求连成一条链：初始场景状态 \(s_t\)，动作 \(a_t\)，可观察的物理响应，以及由此形成的新状态 \(s_{t+1}\)。下一次动作应从 \(s_{t+1}\) 继续，而不是重新生成一个与历史无关的场景。它同时涉及局部动力学、音画时间同步和状态持久性。</p>
+<div class="dia"><div class="dia-title">示意图：CoC 要求上一结果成为下一输入条件</div><div class="dia-flow"><div class="dia-box">场景状态 sₜ</div><span>＋动作 aₜ →</span><div class="dia-box enc">物理响应</div><span>→</span><div class="dia-box pred">新状态 sₜ₊₁</div><span>→ 下一动作</span></div><div class="dia-note">本站示意图。仅让当前画面逼真，并不能保证这条链在时间上连续。</div></div>
+<p>报告提出的系统不只扩大视频量，还扩展材料、接触和结果覆盖；模型则从 Iris 的动作条件视频扩展到 Halo 的原生音视频。实时交互还要求及时显示结果、保留滚动历史，并将简短用户指令转成模型能使用的时间局部提示。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>CoC 是作者组织系统与评测的概念，不是证明模型已经学到真实物理定律。视频中的“合理结果”仍需由可观察行为检验。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S1" target="_blank" rel="noopener">英文原文 §1 与图 1 ↗</a></p></section>
+<section class="note"><h3 id="n-2">2 相关工作：已有系统分别解决了哪一段（原文 §2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>交互控制、事件时间对齐、物理监督、数据自适应和流式蒸馏分别已有怎样基础，ABot-World-0.5 把它们怎样组合？</div>
+<p>交互视频模型已经支持连续导航、文本事件和原生音频，也有系统通过显式引擎或三维状态维护场景。时间控制工作则把相机轨迹、连续动作或文本事件映射到指定片段。物理评测逐渐从视觉质量转向接触、形变、状态改变和干预后的差异。</p>
+<p>与这些工作相比，ABot-World-0.5 的重点不是新增每一种能力，而是让时间标注、共享上下文、物理失败诊断和滚动生成使用同一条音视频时间线。EventAlign 对应事件局部条件，RSI 对应训练数据的持续修订，蒸馏与流式解码对应实时约束。</p>
+<p>报告还明确承接 CausVid、Self Forcing、LongForcing 等流式生成路线，以及反馈驱动的数据选择。因而阅读它时应区分机制创新与全栈集成：很多基础模块已有来源，论文的新增主张主要在于面向物理可靠性的组合、数据扩展和评测结果。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>引用已有模块不是证明组合一定有效；同样，系统复杂也不自动带来物理可靠性，最终仍要看分离的实验和消融。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S2" target="_blank" rel="noopener">英文原文 §2 ↗</a></p></section>
+<section class="note"><h3 id="n-3">3 PhysTracer：数据怎样保留完整物理事件（原文 §3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么收集“某个动作的一张图”不够？PhysTracer 怎样保存事件前后状态、对齐控制与音频，并防止错误标注进入训练？</div>
+<p>数据来自真实机器人、互联网视频、仿真、合成内容和游戏记录。不同来源提供不同证据：机器人记录包含接触和释放，游戏日志带同步控制与事件边界，互联网视频扩大日常动作覆盖，仿真补足难以主动采集的条件。</p>
+<p>筛选的基本单位是带时间上下文的事件：应看到初始状态、动作、响应，必要时还要保留后续帧来判断变化是否持续。报告把接触、重力、角色运动、自然环境扰动、多参与者互动、反射光照、形变和破坏等纳入覆盖，一个片段可以属于多类。</p>
+<div class="dia"><div class="dia-title">示意图：一条可学习事件必须保留的时间结构</div><div class="dia-flow"><div class="dia-box">初始状态</div><span>→</span><div class="dia-box enc">动作与接触</div><span>→</span><div class="dia-box pred">物理响应</div><span>→</span><div class="dia-box">结果是否持续</div></div><div class="dia-note">本站依据原文图 2–3 自绘。只看到动作发生，而没有看到结果，不足以形成完整的物理监督。</div></div>
+<p>标注由全局场景提示和局部事件提示组成。全局提示描述风格、布局和主体，局部提示描述时间区间内的动作、目标与可观察结果。互联网视频还可估计六自由度相机轨迹并生成逐帧伪控制标签；游戏和仿真则优先利用引擎日志，再与渲染画面核对。</p>
+<p>质量控制不仅检查视频可解码，还检查事件是否可见、时间边界是否准确、文字是否与动作和结果一致，以及相邻事件的状态是否相符。遮挡掉关键接触的事件，即使有文字标注，也不能提供足够监督。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>150K 到 1.2M 的“样本”不是论文中统一公开定义的独立视频数、帧数或事件数；阅读扩展曲线时不应自行换算成小时。数据质量、重复度和来源配比对结果同样重要。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S3" target="_blank" rel="noopener">英文原文 §3 与图 2–3 ↗</a></p></section>
+<section class="note"><h3 id="n-3-amap">3A AMAP 与 Phys AI Data：它是不是开源数据集</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>论文反复提到的 AMAP 数据来自哪里？Phys AI Data 是可以直接下载的开源数据集，还是一套数据生产与合作服务？</div>
+<p>这里的 AMAP 是阿里巴巴集团旗下的高德。原文说训练语料通过 <b>Phys AI Data</b> 组织，而不是给出一个名为 ABot-World-0.5 的独立数据包。根据高德公开产品材料，Phys AI Data 包括面向训练与仿真的 <b>Phys AI Foundry</b> 和面向实际空间应用的 <b>Phys AI Map</b>；ABot 本文主要使用其多来源交互视频、动作与事件数据，不能把 Map 的所有能力都当成这篇模型的训练内容。</p>
+<p><b>数据内容可以分成几类。</b>真实机器人数据记录抓取、放置、接触和任务反馈；第一视角 Ego 数据保留连续业务工序；UMI 类数据强调采集夹爪与目标真机之间的动作和位姿对齐；互联网视频补充日常物体与动态交通场景；仿真、合成与游戏数据则提供可控动作、事件日志和难以主动采集的条件。论文还使用与视频同步的音频、控制流、全局场景描述和时间局部事件描述。</p>
+<p>高德 <a href="https://yj-official.amap.com/" target="_blank" rel="noopener">云境官方页面</a>列出平台级的 Ego、UMI 和多构型真机数据，并给出“120 万+小时、150+类真实场景”等整体指标。这些数字描述平台数据能力，<b>不等于</b> ABot-World-0.5 的训练集就有相同时长或场景分布；原文没有提供从平台到本模型的完整抽样清单。</p>
+<div class="dia"><div class="dia-title">示意图：Phys AI Data 是供给平台，PhysTracer 才构造本论文语料</div><div class="dia-flow"><div class="dia-box">真机 / Ego / UMI<br>互联网 / 仿真 / 游戏</div><span>→</span><div class="dia-box pred">Phys AI Data<br>数据生产与管理</div><span>→</span><div class="dia-box enc">PhysTracer<br>筛选、时间标注、质检</div><span>→</span><div class="dia-box">ABot 训练语料</div></div><div class="dia-note">本站依据原文和高德云境公开材料自绘。平台全部数据不等于论文实际训练子集。</div></div>
+<p><b>开放性结论：</b>截至本页核查的论文、项目页和官方材料，没有发现 ABot-World-0.5 训练语料的公开下载、开放许可证或免费使用条款。官方页面提供企业合作意向入口；公开报道则描述标准化 API 与定制数据服务。因此它更准确是<b>可接洽的平台化数据服务</b>，不是通常意义上可自由下载、再分发的开源数据集。若以后发布下载与许可证，才需要重新评估这个结论。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>“面向行业开放”“支持 API 接入”不等于“开源”。数据可获取性、付费或合作条件、训练使用权和再分发权是不同问题；当前公开材料不足以逐项确认。</div>
+<p class="note-links"><a href="https://yj-official.amap.com/" target="_blank" rel="noopener">高德云境官方数据说明 ↗</a> · <a href="https://www.qbitai.com/2026/07/445946.html" target="_blank" rel="noopener">Phys AI Data 发布报道（API 与合作服务） ↗</a></p></section>
+<section class="note"><h3 id="n-4">4 双向教师：一个 DiT 怎样联合学习音视频（原文 §4.1–4.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>Iris 与 Halo 的共享设计是什么？视频、音频、动作、全局场景和局部事件怎样进入同一个训练目标？</div>
+<p>Iris 基于 Wan2.2-5B TI2V 做动作条件视频生成；Halo 沿用整体设计，扩大 DiT，并把视频和音频放入同一个联合模型。两种模态分别经 VAE 编码成 latent，在共享注意力中交换信息，再由不同输出头预测各自的 flow velocity。</p>
+<p>动作编码器把逐帧控制变成有序特征，每个 DiT 块里的动作条件 AdaLN 将其变成缩放与偏移，调制注意力前的归一化视频特征。初始画面、角色参考图、全局场景与局部事件则提供视觉和语义条件。</p>
+<div class="note-pre"><b>先补一点背景：flow matching 在这里学什么。</b><p>训练时给干净 latent 加噪，模型需要预测与时间和条件对应的流速度。报告分别给视频和音频加噪，再把两个损失组合起来，使接触画面与碰撞声等配对数据共同监督交互。</p></div>
+<div class="formula">$$\mathcal L_{AV}=\mathcal L_v+\lambda_a\mathcal L_a,$$</div>
+<div class="formula">$$\mathcal L_m=\mathbb E\left[w_m(t_m)\left\|\hat{\mathbf u}_m-(\boldsymbol\epsilon_m-\mathbf z_0^m)\right\|_2^2\right],\qquad m\in\{v,a\}.$$</div>
+<p>其中 \(\hat{\mathbf u}_m\) 是条件流速度，\(\mathbf z_0^m\) 是干净 latent，\(\epsilon_m\) 是噪声，\(w_m(t_m)\) 是时间步权重，\(\lambda_a\) 控制音频监督权重。双向教师可以看完整片段，因而能利用事件前后的音视频上下文；后面再把它蒸馏成在线使用的因果学生。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>“单个 DiT”不表示视频和音频共享同一个输出头或 VAE；共享的是联合注意力与训练过程，模态仍有各自编码、解码和输出路径。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="https://arxiv.org/html/2612.05986v1#S4.SS2" target="_blank" rel="noopener">§4.2 与图 4 ↗</a></p></section>
+<section class="note"><h3 id="n-5">5 EventAlign：每段提示怎样只指导自己的事件（原文 §4.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>视频与音频 latent 的时间分辨率不同，怎样让它们共享同一事件提示？跨事件的物理连续性又为什么不能被硬切开？</div>
+<p>全局描述和每条局部事件提示分别编码，并保留 token 范围。每个视频 latent 按编码器的时间分组映射到源视频时间线，音频 latent 则按自己的时间步长映射。若 latent 区间 \(I_i\) 与多个事件 \(E_k\) 相交，就分给重叠时长最大的事件；完全不相交时没有局部提示：</p>
+<div class="formula">$$k(i)=\begin{cases}\arg\max_k|I_i\cap E_k|,&amp;\max_k|I_i\cap E_k|&gt;0,\\\varnothing,&amp;\text{otherwise}.\end{cases}$$</div>
+<p>这条规则分别应用于两种模态，因此同一视频/音频时间区间能读取同一事件描述。比如 latent 跨“上车”和“驾驶”边界时，不会机械平均两段提示，而是选择覆盖时间更长的事件。</p>
+<p>局部提示通过加性注意力掩码实现。对媒体 query \(i\) 和局部文本 key \(j\)：</p>
+<div class="formula">$$M^{event}_{ij}=\begin{cases}0,&amp;j\in P_{k(i)},\\-\infty,&amp;j\notin P_{k(i)}.\end{cases}$$</div>
+<p>加到 logits 后，不属于当前事件的提示被屏蔽，当前事件提示保留。全局场景、视觉参考和双向媒体上下文不被这层掩码删除，所以模型仍能学习一个事件的结果怎样影响下一事件。</p>
+<div class="dia"><div class="dia-title">示意图：局部提示专属，全局与媒体上下文共享</div><div class="dia-row"><span class="lbl">事件 A 区间</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">读提示 A</span><span class="dia-seg w" style="flex:1">屏蔽提示 B</span><span class="dia-seg cmp" style="flex:1">保留全局与媒体历史</span></div></div><div class="dia-row"><span class="lbl">事件 B 区间</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">读提示 B</span><span class="dia-seg w" style="flex:1">屏蔽提示 A</span><span class="dia-seg cmp" style="flex:1">保留全局与媒体历史</span></div></div></div>
+<div class="note-warn"><b>容易读偏的地方：</b>EventAlign 不是把视频切成互不相关的短片。局部语义被隔离，双向教师仍能跨时间读取音视频；学生阶段的因果限制是另一层掩码。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS3" target="_blank" rel="noopener">英文原文 §4.3 ↗</a></p></section>
+<section class="note"><h3 id="n-6">6 物理引导 RSI：从失败诊断到数据与策略更新（原文 §4.4）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>模型反复漏掉某类物理后果时，怎样决定下一步收集什么数据？RSI 为什么说同时修改模型和数据构建策略，而不只是增加样本？</div>
+<p>第 \(t\) 轮模型 \(M_t\) 在固定场景、控制和事件条件下生成 rollout。评估覆盖碰撞、重力、NPC 接触、表面互动和长期记忆，并区分“动作没有执行”和“动作执行了但物理结果不对”。对诊断组 \(g\)，归一化得分和缺口为：</p>
+<div class="formula">$$s_t(g)=\frac1{|\mathcal V_g|}\sum_{i\in\mathcal V_g}r_t(i,g),\qquad e_t(g)=1-s_t(g).$$</div>
+<p>RSI agent 根据缺口和失败画面判断是覆盖不足、事件时间或标注不准，还是缺少结果持续的上下文。检索时要求可观察的因果证据，而不是只按“水面”“城市”这类场景标签找更多相似片段。</p>
+<p>接受的数据与原始分布混合。缺口通过 softmax 转成目标采样权重，\(\tau_t\) 控制聚焦程度，\(\lambda_t\) 平衡专项数据和通用覆盖：</p>
+<div class="formula">$$\pi_t(g)=\frac{\exp(e_t(g)/\tau_t)}{\sum_{h\in\mathcal G_t^+}\exp(e_t(h)/\tau_t)},$$</div>
+<div class="formula">$$P_t=(1-\lambda_t)P_{base}+\lambda_t\sum_{g\in\mathcal G_t^+}\pi_t(g)\operatorname{Uniform}(\mathcal D_{t,g}).$$</div>
+<p>训练得到 \(M_{t+1}\) 后，以相同诊断协议记录 \(\Delta_t(g)=s_{t+1}(g)-s_t(g)\)，同时记录其他能力是否回退、采集和训练成本是多少。报告特意不把一次干预当成严格的因果证明，因为数据变化与训练变化同时存在。</p>
+<p>第二层循环修改数据构建策略 \(A_t\)：\(P_t=A_t(E_t,D_t,H_t)\)，再根据干预历史得到 \(A_{t+1}=\operatorname{Revise}(A_t,H_{t+1})\)。底层 agent 的语言模型保持固定，变化的是诊断规则、检索条件、标注修复和混合配置。候选策略从同一检查点、相同采集和训练预算做短程对照，只有汇总验证改善且其他能力没有明显回退时才保留。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>这里的 RSI 不是模型自我修改权重后再无约束复制，也不是底层语言模型在线训练。它是有质量门槛、独立验证集和回退规则的数据/策略迭代；最终 held-out 物理基准不参与这些更新。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS4" target="_blank" rel="noopener">英文原文 §4.4 ↗</a></p></section>
+<section class="note"><h3 id="n-7">7 渐进蒸馏：双向教师怎样变成少步因果学生（原文 §4.5）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么教师不能直接用于连续在线生成？学生怎样学习逐块预测、减少去噪步数，并适应自己产生的历史？</div>
+<p>学生每次生成一个音视频 latent chunk，其中包含三个视频 latent 帧及同时间区间的音频 latent。其条件分布为：</p>
+<div class="formula">$$p_\theta\left(\mathbf Z_k^v,\mathbf Z_k^a\mid\mathcal H_{&lt;k},\mathbf a_k,\mathbf c_k\right).$$</div>
+<p>这里 \(\mathcal H_{&lt;k}\) 是已经生成的历史，\(\mathbf a_k\) 是当前控制，\(\mathbf c_k\) 包含场景、事件提示与参考图。每生成一块，视频和音频都追加到历史，供下一次交互使用。</p>
+<p><b>第一阶段是 teacher forcing。</b>从双向教师初始化，把跨块注意力改成因果掩码；训练历史使用干净真实 latent，目标块则加噪。EventAlign 掩码与因果掩码分别决定局部文本和过去媒体中哪些内容可用。</p>
+<p><b>第二阶段是 ODE 蒸馏。</b>用因果参考模型在相同历史、控制和文本下产生去噪轨迹，把中间噪声状态与干净终点配对，训练学生用更少去噪步直接预测终点。参考模型和学生看到相同因果上下文，避免训练信息与在线输入错位。</p>
+<p><b>第三阶段是 LongForcing。</b>在线生成不断使用学生自己的输出，误差会积累成场景漂移或音画错位。LongForcing 把分布匹配监督扩展到学生自己生成的长轨迹，并用长视野教师覆盖短训练片段中少见的历史状态。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>少步蒸馏降低每块计算，但不证明长滚动一定保持物理正确；LongForcing 的目的正是适应自生成历史，其效果仍需长时独立评测。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS5" target="_blank" rel="noopener">英文原文 §4.5 与图 5 ↗</a></p></section>
+<section class="note"><h3 id="n-8">8 流式部署：FantasyDecoder 与运行时的两本账（原文 §4.6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么生成 latent 之后，解码也可能成为交互瓶颈？FantasyDecoder 怎样减少计算，报告中的 FPS 又分别包含什么？</div>
+<p>每次迭代结合当前控制和滑动历史产生新 chunk，再把同一 chunk 用于更新生成历史和输出媒体。FantasyDecoder 在块内使用双向注意力、块间使用因果注意力，并保留有界的上一 chunk KV 状态，避免解码历史无限增长。</p>
+<p>它先做时间上的细化，在紧凑 latent 空间网格上进行时空注意力，再扩展到完整像素。相对空间两个轴都先扩大 8 倍的基线，细化 token 数少 \(8^2=64\) 倍，二次注意力成本的理想量级为 \(64^2=4096\) 倍（论文数值；这也是由复杂度形状得到的解释）。</p>
+<div class="table-wrap"><table><caption>原文表 1：480p、22 帧的视频重建与解码性能；各指标方向见表头</caption><thead><tr><th scope="col">解码器</th><th scope="col">PSNR ↑</th><th scope="col">LPIPS ↓</th><th scope="col">Flicker ↓</th><th scope="col">FPS ↑</th><th scope="col">内存 GiB ↓</th></tr></thead><tbody><tr><td>Wan2.2 causal</td><td>32.68</td><td>0.0582</td><td>0.02252</td><td>8.31</td><td>8.46</td></tr><tr><td>LightVAE</td><td>28.76</td><td>0.1243</td><td>0.03384</td><td><b>448.29</b></td><td><b>0.255</b></td></tr><tr><td>FantasyDecoder</td><td><b>33.47</b></td><td><b>0.0516</b></td><td><b>0.01939</b></td><td>68.63</td><td>1.673</td></tr></tbody></table></div>
+<p>相对 Wan2.2 causal，FantasyDecoder 的 PSNR 高 0.79 dB，LPIPS 与 flicker 分别低 11.3% 和 13.9%，吞吐高 8.26 倍、峰值显存低 80.2%。但 LightVAE 的纯解码 FPS 和内存仍更好，说明“最佳质量”和“最高吞吐”不是同一行。</p>
+<p>Iris 的运行时还通过连续 KV 元数据视图、共享 QKV 量化、复用动作适配器中间结果、RoPE 与缓存融合及固定内存传输减少开销。单张 RTX 5090、1280×704、batch 1、每块三个视频 latent、四次去噪加一次 clean-KV pass 时，LightVAE 完整运行从 15.60 到 21.05 FPS，提升 34.9%；FantasyDecoder 版本为 16.97 FPS，并额外使用 SageAttention2、FP8 和共享量化。</p>
+<p>Halo 在一张 B200 上报告 480p 24 FPS，在四张 B200 上报告 720p 24 FPS。这里的端到端测量排除了视频编码、网络传输和显示；而“24 FPS 播放速率”也不等于用户动作到画面的完整响应延迟。</p>
+<div class="note-warn"><b>结果的份量：</b>不同解码器、硬件、精度和测量边界不能混比。论文在讨论中明确指出吞吐不等于 input-to-output latency；少步、压缩历史和低精度还可能改变长期物理稳定性。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS6" target="_blank" rel="noopener">英文原文 §4.6、图 6、表 1–2 ↗</a></p></section>
+<section class="note"><h3 id="n-9">9 FantasyEvo：把实时指令变成模型能执行的提示（原文 §4.7）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>标注者能看完整视频后写事件，用户却必须在结果发生前下指令，这个差异怎样弥合？为什么每种模型需要单独学习提示规则？</div>
+<p>用户可能只说“让她慢慢走过浅水”。提示 agent 需要解析指代、补出可见后果、估计事件时间，并维护全局场景。即使文字写出了“涟漪”，不同模型也可能因措辞和组织方式不同而无法生成，所以 Iris 与 Halo 各自学习一个 prompt harness。</p>
+<p>初始 harness 来自 PhysTracer 的全局/局部标注约定。开发场景中的 rollout 由评估 agent 按动作执行、物理结果、场景完整性和视觉质量打分，演化 agent 再判断失败来自约束遗漏、目标歧义、时间区间错误、场景更新缺失，还是措辞与模型不匹配。</p>
+<p>候选规则在初始帧、控制和随机种子匹配的 held-out 验证场景上比较，只有改善才保留。持续存在且与措辞无关的失败被视为模型能力边界，不拿来反复修改提示。完成后 harness 冻结，实时每次更新只做一次 agent 前向，不在交互中执行 rollout—修改—重试循环。</p>
+<p>运行时，agent 根据当前帧、历史和指令生成局部事件及活动区间；若角色从街道进入室内，还可更新全局场景。EventAlign 再把事件区间映射到 Iris/Halo 的视频 latent 和 Halo 的音频 latent。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>FantasyEvo 是离线提示规则优化，不是在用户操作时训练世界模型，也不能把模型本身不具备的物理能力靠更详细提示词补出来。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS7" target="_blank" rel="noopener">英文原文 §4.7 与图 7 ↗</a></p></section>
+<section class="note"><h3 id="n-10">10 评测：319 个物理案例与 WBench 是两种证据（原文 §5.1）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>物理基准怎样把视频变成 0–100 分？它与公开 WBench Navigation 的比较分别能说明什么？</div>
+<p>自建物理基准有 319 个案例，分为碰撞、重力、NPC 接触、表面互动和长期记忆五个互斥维度。每个案例给出初始帧、控制、事件条件和要观察的现象，视频按 3 FPS 采样后交给 Qwen3.8-27B judge。</p>
+<p>judge 分别给整体物理/因果一致性 T1 和目标维度 T2 打 0–3 分。案例得分为：</p>
+<div class="formula">$$\frac{T1+T2}{2}\times\frac{100}{3}\in[0,100].$$</div>
+<p>例如 T1=2、T2=3 时得分是 \(2.5\times100/3\approx83.33\)（推算）。五个维度分别平均后，再以不加权均值得到 overall physics score，因此案例更多的维度不会在总分中占更大权重。</p>
+<p>WBench Navigation 则使用 158 个导航案例，比较视频质量、场景遵循、交互遵循、一致性和物理合理性。报告截至 2026-12-01 的同 judge 记录中，Halo 的 Average 84.8、Physical 74.2，在 15 个公开条目中均列第一。共享基线 Alaya-EVOKE-Turbo 为 80.9/68.7，所以 Halo 分别高 3.9 和 5.5 分。</p>
+<div class="note-warn"><b>结果的份量：</b>两套基准都依赖模型 judge 和视频抽样，不能等同于物理测量或真实机器人成功率。WBench 的比较控制 judge 版本很重要；自建基准的五维等权也改变了“总体”的含义。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S5.SS1" target="_blank" rel="noopener">英文原文 §5.1、图 8–9、表 3 ↗</a></p></section>
+<section class="note"><h3 id="n-11">11 扩展实验：数据有效，但不同能力的曲线不一样（原文 §5.2）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>从 150K 到 1.2M 后，两种模型各自改善多少？为什么局部接触与长期记忆不能用同一条缩放曲线概括？</div>
+<p>在相同案例、控制和评分协议下，Iris-5B 的总体物理分从 32.43 到 68.07，约 2.1 倍；Halo-30B 从 41.50 到 84.32，约 2.0 倍。Halo 在 750K 时已达 69.37，高于 Iris 在 1.2M 的 68.07；相对 Iris 的 1.2M 数据量，750K 少 37.5%。</p>
+<div class="table-wrap"><table><caption>原文图 10 与官方项目页：不同数据规模的总体物理分</caption><thead><tr><th scope="col">训练样本</th><th scope="col">Iris-5B</th><th scope="col">Halo-30B</th></tr></thead><tbody><tr><td>150K</td><td>32.43</td><td>41.50</td></tr><tr><td>300K</td><td>39.78</td><td>42.89</td></tr><tr><td>450K</td><td>40.12</td><td>44.01</td></tr><tr><td>600K</td><td>43.92</td><td>57.33</td></tr><tr><td>750K</td><td>53.03</td><td>69.37</td></tr><tr><td>900K</td><td>56.15</td><td>73.61</td></tr><tr><td>1.05M</td><td>61.54</td><td>81.26</td></tr><tr><td>1.2M</td><td>68.07</td><td>84.32</td></tr></tbody></table></div>
+<p>分维度看，重力从 Iris 的 1.0 提升到 64.2、Halo 的 1.7 到 73.1；表面互动分别从 16.1 到 84.8、17.9 到 86.1。1.2M 时两者碰撞为 92.8 与 92.9，局部接触基本追平。</p>
+<p>但 Iris 的 NPC 接触从 300K 的 28.8 到 1.2M 的 29.6，长期记忆从 68.9 到 69.0，几乎停滞；Halo 则分别达到 78.8 和 90.7。也就是说，数据扩展能补一些局部行为，却不能保证多参与者动力学和长期状态自动改善。</p>
+<div class="dia"><div class="dia-title">示意图：同样的数据增长，在不同能力上产生不同结果</div><div class="dia-row"><span class="lbl">局部接触</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">数据覆盖</span><span>→</span><span class="dia-seg cmp" style="flex:1">两模型接近</span></div></div><div class="dia-row"><span class="lbl">NPC / 长期记忆</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">数据增长</span><span>→</span><span class="dia-seg w" style="flex:1">Iris 停滞</span><span class="dia-seg cmp" style="flex:1">Halo 继续提升</span></div></div><div class="dia-note">本站依据原文图 10 自绘。Iris 与 Halo 还同时改变了模态、结构和适配过程，不能把差异全归因于参数量。</div></div>
+<div class="note-warn"><b>结果的份量：</b>这是多种规模下的受控评分，但仍只有两种模型配置，且架构、模态和适配同时变化。它支持“容量和数据共同作用”，不是一条已经分离出单一变量的普适缩放定律。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S5.SS2" target="_blank" rel="noopener">英文原文 §5.2 与图 10 ↗</a></p></section>
+<section class="note"><h3 id="n-12">12 定性结果：看什么，而不是只看“效果很惊艳”（原文 §5.3）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>作者展示的关键帧和波形分别对应哪些可观察行为？这些例子为什么不能替代基准？</div>
+<p>导航示例保留 WASD 覆盖，让读者能把转向、前进、过桥和台阶与画面对应。物理示例分别展示刚性墙阻挡、箱子被手推动、水面扰动后平息、沙地足迹保留、离开高台后下落，以及柔性网在接触后仍变形。这些例子分别对应边界、位移、材料响应、状态持续、重力和形变。</p>
+<p>音画示例是一段 25 秒 rollout：步行区间有重复低幅瞬态，近身攻击在可见接触附近出现更大短促波形，技能区间则有持续放电声及后续目标倒下的瞬态。脚步细节使用 6 倍振幅增益，其他波形共享一个尺度；读图时不能把这一局部增益当成全片绝对响度比较。</p>
+<p>定性材料最适合解释系统目标和发现失败模式，但它们是作者挑选的展示案例。可靠性比例、与基线差距和长期稳定性仍要回到前面的定量结果。</p>
+<div class="note-warn"><b>容易读偏的地方：</b>关键帧“看起来合理”不能证明中间时间过程正确，波形有响应也不能单独证明物理同步精度；需要更细粒度的时序、物理和独立测量。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S5.SS3" target="_blank" rel="noopener">英文原文 §5.3、图 11–17 ↗</a></p></section>
+<section class="note"><h3 id="n-13">13 讨论与局限：可靠物理智能还缺哪些条件（原文 §6）</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>数据与模型扩展之后，实时性、状态表示、主动实验和评测分别还剩什么根本问题？</div>
+<p><b>实时与可靠性存在预算冲突。</b>更大模型和更长历史消耗更多计算，而少步、压缩与低精度又可能引入累计物理误差。作者提出未来可按接触或不确定转变分配更多计算，但这仍是方向而非本报告已完成的能力。</p>
+<p><b>长期状态需要更明确的表示。</b>循环 latent、对象中心记忆或显式空间状态可能保存几何、材料和不可逆变化。另一种混合路线由模型推断场景属性、物理求解器推进选定动力学、生成器负责渲染；它能否工作取决于被推断状态是否足够准确。</p>
+<p><b>主动交互需要外部证据。</b>共享初始状态的配对干预、多视角、深度、力或触觉观察可以约束隐藏物理属性。RSI 若进一步让不确定性指导下一次实验，仍必须用独立仿真或真实观察验证；多条生成轨迹互相一致，并不能证明它们共享的错误假设为真。</p>
+<p><b>评测范围仍有限。</b>当前主要是视频抽帧与模型 judge。更细时间分辨率、物理量、真实任务、反事实分支、陌生动作—材料组合和更长状态保持都需要另行验证。</p>
+<div class="note-warn"><b>一句话收束：</b>论文给出的是通往可靠物理智能的全栈证据，不是已经证明任意真实环境下都可依赖；真正的难点是把视频中的合理性变成可测量、可迁移、可用于决策的后果。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S6" target="_blank" rel="noopener">英文原文 §6 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">结论与后续方向（原文 §7）</h3>
+<p>ABot-World-0.5 把 CoC 作为主线：PhysTracer 扩大物理事件覆盖，EventAlign 对齐局部语义和音视频区间，RSI 让反复失败指导数据与策略更新，蒸馏和 FantasyDecoder 支撑实时滚动，FantasyEvo 则把实时指令转成模型可用的条件。</p>
+<p>报告最有价值的经验不是“更大就一定更真实”，而是数据覆盖、模型容量、时间状态、运行时和评测必须共同设计。未来要检验的是这些改进能否在更长时程、更陌生条件和独立真实任务中持续成立。</p>
+<p>官方 <a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">项目页</a>还链接了 OneLA、FantasyEvo 及 ABot-World-0 等相关工作。理解这些后续或前置模块时，应分别阅读对应论文，不把项目页上的所有能力都归到本次 v1 技术报告。</p>
+<p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S7" target="_blank" rel="noopener">英文原文 §7 ↗</a></p></section>
+</div>
+<h2 id="authors">作者与贡献者</h2>
+<p>报告以 ABot-World Team 署名。原文 §8 按 Foundation Model、Data、Benchmark 和 Engineering 团队列出贡献者，并列 Mu Xu 与 Ning Guo 为项目赞助者；Fan Jiang、Hongyu Pan、Yilun Chen、Zhicheng Liu、Junnan Lai 等标记为相应团队 Tech Lead。本页不把团队署名改写成不完整的个人作者列表。</p>
+<h2 id="impact">影响力</h2>
+<ul><li><b>发表状态</b>：2026-12 技术报告；本页固定解读 arXiv v1，后续修订不自动并入。</li><li><b>公开材料</b>：<a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页</a>提供演示、扩展结果和相关研究入口。</li><li><b>引用</b>：页首使用项目生成的 Semantic Scholar 快照；新论文没有指标时不应手工补数。</li></ul>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="../index.html">返回论文书架</a></li><li><a href="overview-interactive-world.html">交互世界模型分类总览</a></li><li><a href="https://yj-official.amap.com/" target="_blank" rel="noopener">高德云境：Phys AI Data 的数据内容与合作入口</a></li><li><a href="test-retnet.html">RetNet：固定状态递归的另一种视角</a></li><li><a href="test-vllm.html">vLLM：流式系统中的缓存与运行时权衡</a></li></ul>
+<p class="license-note">本页为中文精读笔记，并非全文翻译。所有图均为本站自绘示意图，没有复制或修改原论文图片。数字与结论以 <a href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv v1</a>和官方项目页为准。</p>
+</main></div><footer class="site-footer">Research Atlas · 论文精读</footer></body>
+</html>

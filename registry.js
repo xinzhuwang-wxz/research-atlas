@@ -666,6 +666,19 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "interactive-world",
+      "title": "交互世界模型：动作、物理后果与持续状态",
+      "short": "交互世界模型",
+      "overview": "papers/overview-interactive-world.html",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "关注动作如何改变场景、物理结果怎样进入后续状态，以及事件控制、长期记忆、实时生成和独立评测怎样共同构成可依赖的交互世界。",
+      "reading_order": ["abot-world-0-5"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6030,6 +6043,28 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/test-batchnorm.html",
       "tldr": "BatchNorm 在训练时用 mini-batch 统计归一化并学习缩放和偏移，推理时固定总体统计；原论文用 internal covariate shift 解释加速，后续研究则把主要机制转向优化面平滑，算法贡献与因果解释需要分开。",
       "tags": ["流程验收", "BatchNorm", "优化", "非 Transformer"]
+    },
+    {
+      "id": "abot-world-0-5",
+      "track": "interactive-world",
+      "kind": "paper",
+      "lane": "",
+      "title": "ABot-World-0.5",
+      "full_title": "ABot-World-0.5: Reliable Physical Intelligence via Scaling",
+      "authors": ["ABot-World Team"],
+      "org": "AMAP CV Lab / Alibaba Group",
+      "date": "2026-12",
+      "venue": "技术报告（arXiv 预印本）",
+      "arxiv": "2612.05986",
+      "links": [
+        { "label": "arXiv v1", "url": "https://arxiv.org/abs/2612.05986v1" },
+        { "label": "官方项目页", "url": "https://amap-cvlab.github.io/ABot-World" },
+        { "label": "Phys AI Data", "url": "https://yj-official.amap.com/" }
+      ],
+      "page": "papers/abot-world-0-5.html",
+      "reading": "papers/abot-world-0-5.html",
+      "tldr": "ABot-World-0.5 用 PhysTracer、EventAlign 和物理引导 RSI 学习动作—物理后果—后续状态的连续链条，并以渐进蒸馏和流式解码支持实时交互；数据扩展显著提高物理评分，但长期记忆、多智能体反应和独立真实验证仍是边界。",
+      "tags": ["交互世界模型", "物理智能", "EventAlign", "音视频生成"]
     }
   ],
   "edges": [
