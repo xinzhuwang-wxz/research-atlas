@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ABot-World-0.5：用扩展数据与模型学习可靠物理因果</title>
-<meta name="description" content="ABot-World-0.5 逐节精读：Chain of Causation、PhysTracer、EventAlign、物理引导 RSI、渐进蒸馏、FantasyDecoder、FantasyEvo，以及数据和模型扩展实验。">
+<meta name="description" content="ABot-World-0.5 逐节与源码精读：从官方 Iris 代码逐段拼装模型、条件注入、训练前向、流式 KV 缓存和 FantasyDecoder，并拆解 PhysTracer、EventAlign、RSI 与扩展实验。">
 <script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><link rel="stylesheet" href="../assets/css/atlas.css">
 <script defer src="../registry.js"></script><script defer src="metrics.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script><script defer src="../assets/js/atlas.js"></script><script defer src="../assets/js/papers.js"></script>
@@ -15,12 +15,12 @@
   <div class="kicker">论文精读 · 交互世界模型 · 技术报告</div><h1>ABot-World-0.5：让动作的后果成为下一步的条件</h1>
   <p class="en-title" lang="en">ABot-World-0.5: Reliable Physical Intelligence via Scaling</p>
   <div class="paper-authors" lang="en">ABot-World Team</div><div class="paper-affil">技术报告以 ABot-World Team 署名；项目页由 AMAP CV Lab 发布，完整贡献者名单按团队列在原文 §8。</div>
-  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv 2612.05986v1 ↗</a><a class="pill" href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页 ↗</a></div>
+  <div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv 2612.05986v1 ↗</a><a class="pill" href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页 ↗</a><a class="pill" href="https://github.com/amap-cvlab/ABot-World/tree/ad97aac0bf68ad3751e8927da2699f42fc5637b7" target="_blank" rel="noopener">源码精读版本 ↗</a></div>
   <div class="paper-stats" data-stats></div>
   <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
-  <p class="w-note">本页依据 arXiv v1 和官方项目页撰写。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+  <p class="w-note">本页依据 arXiv v1、官方项目页及官方代码 commit <code>ad97aac</code> 撰写。阅读状态、进度与收藏只保存在你的浏览器里。</p>
 </div>
-<h2 id="notes">逐节精读</h2><p class="notes-intro">这篇技术报告部件很多，本页沿“为什么要物理因果 → 数据怎样构造 → 教师怎样学习 → 学生怎样实时生成 → 证据有多强”组织。关键原图按图号嵌入并附读法，补充示意图单独标明；本站计算标“推算”。</p><div id="notes-body">
+<h2 id="notes">逐节精读</h2><p class="notes-intro">这篇技术报告部件很多，本页沿“为什么要物理因果 → 数据怎样构造 → 教师怎样学习 → 学生怎样实时生成 → 证据有多强”组织，并在模型、EventAlign、蒸馏和部署处加入固定版本的源码逐段精读。关键原图按图号嵌入并附读法，补充示意图单独标明；本站计算标“推算”。</p><div id="notes-body">
 <section class="note"><h3 id="n-0">0 导读：从“看起来像”到“后果可依赖”</h3>
 <p>ABot-World-0.5 关注的不是单段视频是否逼真，而是动作是否持续改变场景：脚进入水里应产生涟漪，角色离开支撑面应下落，物体被移动后应在后续镜头里保持新位置。一个结果又成为下一次动作的初始条件，作者把这串关系称为 <b>Chain of Causation（CoC，因果链）</b>。</p>
 <p>系统有两个主要版本：Iris-5B 生成动作条件视频，Halo-30B 用一个扩散 Transformer 联合生成同步视频与音频。报告试图同时扩展训练交互数据和模型容量，并用 PhysTracer、EventAlign、物理引导 RSI、渐进蒸馏、FantasyDecoder 和 FantasyEvo 连接数据、训练、部署与提示词。</p>
@@ -71,14 +71,122 @@
 <section class="note"><h3 id="n-4">4 双向教师：一个 DiT 怎样联合学习音视频（原文 §4.1–4.2）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>Iris 与 Halo 的共享设计是什么？视频、音频、动作、全局场景和局部事件怎样进入同一个训练目标？</div>
 <p>Iris 基于 Wan2.2-5B TI2V 做动作条件视频生成；Halo 沿用整体设计，扩大 DiT，并把视频和音频放入同一个联合模型。两种模态分别经 VAE 编码成 latent，在共享注意力中交换信息，再由不同输出头预测各自的 flow velocity。</p>
-<p>动作编码器把逐帧控制变成有序特征，每个 DiT 块里的动作条件 AdaLN 将其变成缩放与偏移，调制注意力前的归一化视频特征。初始画面、角色参考图、全局场景与局部事件则提供视觉和语义条件。</p>
+<p>论文图 4 把动作条件画成 DiT 块内的动作条件 AdaLN：动作特征变成缩放与偏移，调制注意力前的归一化视频特征。初始画面、角色参考图、全局场景与局部事件则提供视觉和语义条件。<b>但公开 Iris 源码走的是另一条具体路径：</b><code>SimpleAdapter</code> 把 8 键控制编码成与 patch 特征同形状的张量，在进入 30 个 DiT 块之前直接相加；块内六路 AdaLN 来自扩散时间步，不含动作。下面“4A 源码拼装”会逐行展开。Halo-30B 未公开，不能用 Iris 的实现替代论文对 Halo 的描述。</p>
 <div class="note-pre"><b>先补一点背景：flow matching 在这里学什么。</b><p>训练时给干净 latent 加噪，模型需要预测与时间和条件对应的流速度。报告分别给视频和音频加噪，再把两个损失组合起来，使接触画面与碰撞声等配对数据共同监督交互。</p></div>
 <div class="formula">$$\mathcal L_{AV}=\mathcal L_v+\lambda_a\mathcal L_a,$$</div>
 <div class="formula">$$\mathcal L_m=\mathbb E\left[w_m(t_m)\left\|\hat{\mathbf u}_m-(\boldsymbol\epsilon_m-\mathbf z_0^m)\right\|_2^2\right],\qquad m\in\{v,a\}.$$</div>
 <p>其中 \(\hat{\mathbf u}_m\) 是条件流速度，\(\mathbf z_0^m\) 是干净 latent，\(\epsilon_m\) 是噪声，\(w_m(t_m)\) 是时间步权重，\(\lambda_a\) 控制音频监督权重。双向教师可以看完整片段，因而能利用事件前后的音视频上下文；后面再把它蒸馏成在线使用的因果学生。</p>
-<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-04-methods.png" alt="ABot-World-0.5 原文图 4：双向音视频教师、动作 AdaLN、EventAlign 和流匹配损失的结构" width="2044" height="1098" loading="lazy"></div><figcaption><b>原文图 4。怎么看：</b>上半部分从视觉条件、全局/局部提示和带噪音视频进入联合 DiT；右侧展开动作经 AdaLN 注入视频 token 的位置。下半部分的掩码表中，勾表示允许、叉表示屏蔽：每组 latent 只直接读自己的局部提示，但仍能读全局条件和双向媒体。<a href="https://arxiv.org/html/2612.05986v1#S4.F4" target="_blank" rel="noopener">查看原图与图注 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-04-methods.png" alt="ABot-World-0.5 原文图 4：双向音视频教师、动作 AdaLN、EventAlign 和流匹配损失的结构" width="2044" height="1098" loading="lazy"></div><figcaption><b>原文图 4。怎么看：</b>上半部分从视觉条件、全局/局部提示和带噪音视频进入联合 DiT；右侧展开动作经 AdaLN 注入视频 token 的位置。下半部分的掩码表中，勾表示允许、叉表示屏蔽：每组 latent 只直接读自己的局部提示，但仍能读全局条件和双向媒体。<a href="https://arxiv.org/html/2612.05986v1#S4.F4" target="_blank" rel="noopener">查看原图与图注 ↗</a> · <a href="#n-4-code">逐组件对照 Iris 源码 ↓</a></figcaption></figure>
 <div class="note-warn"><b>容易读偏的地方：</b>“单个 DiT”不表示视频和音频共享同一个输出头或 VAE；共享的是联合注意力与训练过程，模态仍有各自编码、解码和输出路径。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="https://arxiv.org/html/2612.05986v1#S4.SS2" target="_blank" rel="noopener">§4.2 与图 4 ↗</a></p></section>
+<section class="note"><h3 id="n-4-code">4A 不看图猜模型：从官方源码逐段拼装 Iris-5B</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>一张架构图中的“文本、动作、参考图、DiT、输出”在代码里分别是哪个对象？一个带噪 latent 经过哪些真实语句才变成下一块视频？训练与推理又在哪一行分岔？</div>
+<div class="note-pre"><b>先固定证据版本与核验范围。</b><p>本节阅读官方仓库 <a href="https://github.com/amap-cvlab/ABot-World/tree/ad97aac0bf68ad3751e8927da2699f42fc5637b7" target="_blank" rel="noopener">commit <code>ad97aac</code></a>，许可证为 Apache-2.0；模型尺寸来自同版本官方 Iris 权重的 <a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris/blob/main/config.json" target="_blank" rel="noopener"><code>config.json</code></a>。以下是静态源码与配置核验，不冒充已在本机完成 5B 权重 GPU 推理。链接固定到该 commit 的原始行号。</p></div>
+<p>先把整张图换成一条可跟踪的调用链。后面每一小节只解决链上的一段，再把输出交给下一段：</p>
+<div class="dia"><div class="dia-title">公开代码的真实 Iris 主路径</div><div class="dia-flow"><div class="dia-box data">stream_cli<br>读取图、文本、按键</div><span>→</span><div class="dia-box pred">CausalInferencePipeline<br>条件、调度、缓存</div><span>→</span><div class="dia-box enc">WanDiffusionWrapper<br>布局转换、flow→x₀</div><span>→</span><div class="dia-box enc">CausalWanModel<br>30 个 DiT block</div><span>→</span><div class="dia-box">FantasyDecoder / TAE<br>latent→像素</div></div><div class="dia-note">依据官方源码调用关系整理。自注意力内部还连接滚动 KV cache；文本走交叉注意力缓存。</div></div>
+<p><b>先回到上方原文图 4，再逐个框落到源码。</b>原图适合看信息种类和条件位置，下面的调用链适合看执行顺序；两者必须合读。</p>
+<div class="table-wrap"><table><caption>原文图 4 → Iris 源码对照；“差异”不是强行把图解释成代码已有结构</caption><thead><tr><th scope="col">原图中的组件</th><th scope="col">公开 Iris 对应实现</th><th scope="col">合读时要多看出什么</th></tr></thead><tbody>
+<tr><td>Video latent 与 patch/token</td><td><code>CausalWanModel.patch_embedding</code></td><td>Conv3d 把 48 通道变成 3072 维；44×80 latent 变 22×40 token 网格</td></tr>
+<tr><td>Action + AdaLN</td><td><code>set_act → SimpleAdapter → _apply_control_adapters</code></td><td><b>实现差异：</b>Iris 在 patch 后直接加动作，block 内 AdaLN 来自时间步</td></tr>
+<tr><td>Global / Local Prompt</td><td><code>InferenceText.prepare/combine</code></td><td>在线学生分别编码 384/128 token 再拼接；不是每帧独立跑一次完整文本编码器</td></tr>
+<tr><td>Reference Images</td><td><code>set_ref... → _prepare_ref_tokens</code></td><td>五张图经同一 patch embedding 成为 1280 个持久前缀 token</td></tr>
+<tr><td>DiT blocks</td><td><code>CausalWanAttentionBlock × 30</code></td><td>每块真实顺序为调制自注意力、交叉注意力、调制 FFN，带两条门控残差</td></tr>
+<tr><td>Velocity / Flow 输出</td><td><code>CausalHead → unpatchify → _convert_flow_pred_to_x0</code></td><td>先输出 48 通道 flow，再计算 \(\hat x_0=x_t-\sigma_t\hat v\)；还不是 RGB</td></tr>
+<tr><td>训练噪声与目标</td><td><code>_forward_train(clean_x,aug_t)</code></td><td>代码公开 clean/noisy 双分支和 mask；完整损失与优化器仍未公开</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table><caption>本次覆盖的核心模块；辅助调试、异常打印和替代 CUDA/Triton 内核不逐条展开</caption><thead><tr><th scope="col">源码模块</th><th scope="col">负责什么</th><th scope="col">在整体里的位置</th></tr></thead><tbody>
+<tr><td><code>iris/config.py</code> 与两份 YAML</td><td>合并默认、DMD 学生和 FantasyDecoder 覆盖配置</td><td>决定 3 帧一块、4 步去噪、21 帧窗口</td></tr>
+<tr><td><code>utils/inference_loader.py</code></td><td>建立 pipeline、替换优化内核、装载并冻结推理模型</td><td>系统组装入口</td></tr>
+<tr><td><code>utils/inference_text.py</code></td><td>分别编码全局与局部文本，再拼成 512 token</td><td>语义条件入口</td></tr>
+<tr><td><code>SimpleAdapter</code> 与 <code>set_act</code></td><td>把 8 个按键通道变成视频 patch 特征</td><td>动作条件入口</td></tr>
+<tr><td><code>CausalWanModel</code></td><td>patch、时间嵌入、30 层 block、输出头</td><td>5B 主干</td></tr>
+<tr><td><code>CausalWanSelfAttention</code></td><td>训练掩码与推理滚动 KV 两条路径</td><td>时间/空间历史混合</td></tr>
+<tr><td><code>_forward_train</code> 与 <code>clean_x</code></td><td>干净历史分支和带噪目标分支</td><td>公开的训练前向，不是完整训练器</td></tr>
+<tr><td><code>FantasyDecoder</code></td><td>时间细化、GQA 缓存、空间 pixel shuffle</td><td>latent 到像素</td></tr>
+</tbody></table></div>
+
+<h4>① 配置先拼装：发布模型不用类定义里的默认尺寸</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/config.py#L22-L26" target="_blank" rel="noopener"><code>load_iris_config</code></a> 只有三行实质操作：先把 <code>default_config.yaml</code> 与 <code>long_forcing_dmd.yaml</code> 放入路径列表，再追加可选 overlay，最后调用 <code>OmegaConf.merge</code>。所以 <code>model_inference.yaml</code> 不是完整配置，它只把 <code>vae_type</code> 改为 <code>fantasydecoder</code>、给出解码器权重并设种子；其余字段仍来自前一层。</p>
+<pre><code class="lang-py"># long_forcing_dmd.yaml 的关键值
+image_or_video_shape: [1, 31, 48, 44, 80]
+num_frame_per_block: 3
+denoising_step_list: [1000, 750, 500, 250]
+local_attn_size: 21
+ref_num_slots: 5
+ref_resolution: 512</code></pre>
+<p>CLI 实际为每个新块创建 <code>[B,F,C,H,W]=[1,3,48,44,80]</code> 的噪声。模型 patch 大小为 \((1,2,2)\)，所以一个 latent 帧变成 \(44/2\times80/2=22\times40=880\) 个 token，三块共 \(3\times880=2640\) 个视频 token（推算）。权重配置另给出 <code>dim=3072</code>、<code>ffn_dim=14336</code>、<code>num_heads=24</code>、<code>num_layers=30</code>、<code>in_dim=out_dim=48</code>；每头维度为 \(3072/24=128\)（推算）。这些值覆盖源码构造函数的 Wan 通用默认值。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/utils/inference_loader.py#L12-L16" target="_blank" rel="noopener"><code>build_pipeline</code></a> 依次做三件事：创建 <code>CausalInferencePipeline</code>，用 <code>create_vae_from_config</code> 选择解码器；替换 norm 与 RoPE 的优化实现；把整个 pipeline 转成 BF16。<a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/utils/inference_loader.py#L19-L36" target="_blank" rel="noopener"><code>load_streaming_model</code></a> 再解析覆盖配置、设 CUDA 与随机种子、装载模型、按需 FP8 量化，最后 <code>eval().requires_grad_(False)</code>。这里冻结的是本次推理实例，不是声明作者训练时永远不更新参数。</p>
+
+<h4>② Pipeline 构造：生成器、文本编码器、图像编码器和输出解码器不是同一个模型</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L46-L109" target="_blank" rel="noopener"><code>CausalInferencePipeline.__init__</code></a> 把四个角色分开：<code>generator</code> 是因果 DiT；<code>text_encoder</code> 是 UMT5；<code>encoder</code> 用 Wan2.2 VAE 编码首帧和参考图；<code>vae</code> 是输出解码器，可被 FantasyDecoder 或 TAE 替换。这样 FantasyDecoder 只替换输出端，不能反向替代首帧编码。</p>
+<p>接下来从 scheduler 取得时间步表。配置中的 1000/750/500/250 经 <code>timesteps[1000 - value]</code> 映射成实际调度时间；随后由 latent 高宽和 patch 大小算出 <code>frame_seq_length=880</code>。最后保存块大小、独立首帧开关、KV/交叉注意力缓存引用与当前帧位置。<code>num_transformer_blocks=30</code> 与发布配置层数一致。</p>
+<div class="note-warn"><b>源码纠正架构图：</b>首帧 VAE、输出 VAE、文本编码器、DiT 是四个独立组件。把它们都画成“一个世界模型”是系统级抽象，不表示它们共享权重或都能互相替换。</div>
+
+<h4>③ 文本：384 个全局 token 加 128 个局部 token，拼好才进入 DiT</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/utils/inference_text.py#L17-L52" target="_blank" rel="noopener"><code>InferenceText</code></a> 的全局提示只在文字变化时重新编码，最大长度 384；局部提示独立编码为 128，并缓存到字典。<code>combine</code> 先检查形状必须是 <code>[1,384,D]</code> 与 <code>[1,128,D]</code>，再沿 token 轴 <code>torch.cat</code>，得到 <code>[1,512,D]</code>。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L530-L539" target="_blank" rel="noopener"><code>set_condition_text</code></a> 每块被调用时，若全局提示没变就只编码局部提示；结果交给 <code>set_prompt_embeddings</code>，同时把每层 <code>crossattn_cache["is_init"]</code> 置为 <code>False</code>。因此提示更新不是只换一个 Python 字符串：下一次前向会重新算文本 K/V。</p>
+<p>这条公开 Iris 在线路径<b>没有</b>按帧构造 EventAlign 的 <code>chunk_ids</code>；它把当前全局/局部提示拼成单一 512-token 上下文。按源帧区间路由局部提示的公开实现位于后面的 Iris-BiT 教师代码，不能把两者静默合并。</p>
+
+<h4>④ 动作：8 个布尔值怎样长成 3072 维视频特征</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L301-L315" target="_blank" rel="noopener"><code>set_act</code></a> 按固定顺序 <code>W,A,S,D,I,J,K,L</code> 读取键盘快照，得到 8 维 0/1 向量。随后每行实质操作如下：</p>
+<div class="table-wrap"><table><caption>动作张量逐行变形；以 704×1280、3 个 latent 帧为例</caption><thead><tr><th scope="col">语句</th><th scope="col">结果与理由</th></tr></thead><tbody>
+<tr><td><code>tensor(action_list).unsqueeze(0)</code></td><td><code>[1,8]</code>，最外层是 batch。</td></tr>
+<tr><td><code>action[:,None,None,:].repeat(1,height,width,1)</code></td><td>先扩成 <code>[1,H,W,8]</code>，让每个空间位置都携带同一组按键。</td></tr>
+<tr><td><code>permute(...).unsqueeze(0)</code></td><td>换成 PyTorch 卷积布局 <code>[1,8,1,H,W]</code>。</td></tr>
+<tr><td><code>repeat_interleave(4,dim=1)</code></td><td>8 个通道各重复 4 次，得到 32 通道，对齐 <code>act_control_in_dim=32</code>；这不是学到 32 种独立动作。</td></tr>
+<tr><td><code>repeat(...,num_frames,...)</code></td><td>复制到 3 帧，最终为 <code>[1,32,3,704,1280]</code>。</td></tr>
+</tbody></table></div>
+<p>动作进入 <a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/model.py#L675-L725" target="_blank" rel="noopener"><code>SimpleAdapter</code></a> 后，先把帧轴并入 batch，得到 <code>[3,32,704,1280]</code>。<code>PixelUnshuffle(16)</code> 把 16×16 邻域折进通道，形状变为 <code>[3,8192,44,80]</code>；2×2、stride 2 的卷积输出 <code>[3,3072,22,40]</code>；一个残差块做“3×3 卷积 → ReLU → 3×3 卷积 → 加回输入”。最后恢复 <code>[1,3072,3,22,40]</code>。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L1990-L2009" target="_blank" rel="noopener"><code>_apply_control_adapters</code></a> 对每个 batch 调用 adapter，再执行 <code>u = u + v * act_context_scale</code>。这里的 <code>u</code> 已是视频 <code>Conv3d</code> patch 特征，<code>v</code> 是动作特征；两者形状相同，因而逐元素相加。若视频帧比动作多，代码保留较早的 <code>offset</code> 帧，只给末尾对齐部分加动作。</p>
+<div class="note-warn"><b>论文图与公开 Iris 实现的差别：</b>这条路径没有“每个 block 由动作产生 AdaLN 参数”。动作只在 patch 后加一次；block 的六路调制由时间步生成。构造函数中的 <code>act_control_adapter.requires_grad_(False)</code> 表明该公开模型默认冻结 adapter，但不能仅凭这一句推断它在所有训练阶段从未训练。</div>
+
+<h4>⑤ 参考资产：五张图不是提示词，而是持久驻留的前缀 token</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L173-L240" target="_blank" rel="noopener"><code>set_ref_latent_mask_from_exists_paths</code></a> 固定寻找 <code>head/front/left/right/back</code> 五个槽。存在的图片缩放到 512×512、归一化到 \([-1,1]\)、经 Wan2.2 VAE 编成 <code>[48,1,32,32]</code>；缺失槽填零，并同时把 <code>ref_mask</code> 对应位置设为 0。五槽堆成 <code>[1,5,48,1,32,32]</code>。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2021-L2076" target="_blank" rel="noopener"><code>_prepare_ref_tokens</code></a> 先统一为六维 <code>[B,K,C,T,H,W]</code>，再把 <code>B×K</code> 合并后复用主模型的 <code>patch_embedding</code>。每槽 \(1\times32/2\times32/2=256\) 个 token，五槽共 1280 个；乘 mask 后展开成 <code>[B,1280,3072]</code>（推算）。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2194-L2215" target="_blank" rel="noopener">推理前向的第 2194–2215 行</a>只在 <code>current_start==0</code> 时把参考 token 拼到当前 query 前面，并给它们时间步 0 的调制。随后自注意力把参考 K/V 留在缓存前缀；后续块不再重复把 1280 个参考 query 跑一遍，却仍可读这些 K/V。这就是“资产持续管理”的具体代码含义，它仍不是三维网格或物理属性管理。</p>
+
+<h4>⑥ 主干前向：从 48 通道噪声到 30 层 token 更新</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2117-L2274" target="_blank" rel="noopener"><code>_forward_inference</code></a> 的核心顺序可逐段对应为：</p>
+<ol>
+<li><b>第 2154–2156 行，算长度：</b>若调用者没给 <code>seq_len</code>，由帧数和 patch 后空间格数推导。它只是容量/形状约束，不是生成长度控制器。</li>
+<li><b>第 2161–2174 行，视频 token 化：</b>每个样本经 <code>Conv3d(48→3072,kernel=stride=(1,2,2))</code>，再调用上面的动作 adapter；空间轴展平并转置为 <code>[B,2640,3072]</code>，多个样本拼 batch。</li>
+<li><b>第 2176–2178 行，时间嵌入：</b>每帧扩散时间步先做 256 维正弦嵌入，经 MLP 到 3072，再投影成六组 3072 维参数，形状为 <code>[B,F,6,3072]</code>。</li>
+<li><b>第 2180–2192 行，文本投影：</b>每条文本补齐到 <code>text_len=512</code>，经“Linear→GELU→Linear”映射到 3072 维。CLIP 特征只有模型带 <code>img_emb</code> 且调用者提供时才拼接。</li>
+<li><b>第 2194–2215 行，参考前缀：</b>首块按上一节拼入 1280 个参考 token；后续块只使用缓存。</li>
+<li><b>第 2217–2228 行，传递路由元数据：</b>每层 self-attention 收到是否 teacher forcing、参考 token 数和网格等信息。这些 Python 属性控制 RoPE 与缓存分区，不是神经网络权重。</li>
+<li><b>第 2246–2268 行，逐层执行：</b>依次运行 30 个 block，把第 <code>idx</code> 层自己的 KV 和文本缓存传进去。输出始终回写到 <code>x</code>，成为下一层输入。</li>
+<li><b>第 2270–2274 行，去掉辅助前缀并还原：</b>参考 token 不进入视频输出；剩余视频 token 经过 head 与 unpatchify，堆成 <code>[B,48,3,44,80]</code>。</li>
+</ol>
+
+<h4>⑦ 一个 DiT block 内部：不是一句“attention + FFN”就结束</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L1250-L1372" target="_blank" rel="noopener"><code>CausalWanAttentionBlock</code></a> 的构造函数创建 <code>norm1→self_attn</code>、<code>norm3→cross_attn</code>、<code>norm2→ffn</code> 三组层，并创建可学习的 <code>modulation[1,6,3072]</code>。forward 先由 <code>x.shape[1]/e.shape[1]</code> 算出每帧 880 token，避免把帧轴和空间轴混在一起。</p>
+<pre><code class="lang-py">e = (self.modulation.unsqueeze(0) + e).chunk(6, dim=2)
+y = self.self_attn(modulate_norm1(x), ..., kv_cache=kv_cache)
+x = x + apply_gate(y, e[2])
+residual = self.cross_attn(self.norm3(x[...]), context, ...)
+x = x + residual
+y = self.ffn(modulate_norm2(x))
+x = x + apply_gate(y, e[5])</code></pre>
+<div class="table-wrap"><table><caption>六组时间调制参数逐组对应</caption><thead><tr><th scope="col">分量</th><th scope="col">控制对象</th><th scope="col">实际位置</th></tr></thead><tbody>
+<tr><td><code>e[0],e[1]</code></td><td>shift、scale</td><td>自注意力前的 LayerNorm</td></tr>
+<tr><td><code>e[2]</code></td><td>gate</td><td>自注意力输出加回残差之前</td></tr>
+<tr><td><code>e[3],e[4]</code></td><td>shift、scale</td><td>FFN 前的 LayerNorm</td></tr>
+<tr><td><code>e[5]</code></td><td>gate</td><td>FFN 输出加回残差之前</td></tr>
+</tbody></table></div>
+<p>注意交叉注意力位于两次调制之间，有自己的 <code>norm3</code>，输出直接加残差，没有使用 <code>e[2]</code> 或 <code>e[5]</code>。有参考前缀时，它只对视频部分算文本交叉注意力，再把未改变的前缀拼回。自注意力则负责 Q/K/V 线性层、Q/K RMSNorm、三维 RoPE、训练掩码或推理 KV；最后合并 24 个头并经输出投影 <code>o</code>。</p>
+
+<h4>⑧ 输出头与 flow：模型直接返回的不是 RGB，也不只是“去噪后的图”</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L1398-L1437" target="_blank" rel="noopener"><code>CausalHead</code></a> 再生成两组时间调制，对归一化 token 做 shift/scale 后用 Linear 映射。每个 token 输出 \(48\times1\times2\times2=192\) 个数（推算）。<a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2568-L2577" target="_blank" rel="noopener"><code>unpatchify</code></a> 把 <code>[F,H/2,W/2,1,2,2,48]</code> 重排为 <code>[48,F,H,W]</code>，所以空间尺寸恢复的是 latent 的 44×80，不是直接恢复到 704×1280 像素。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/utils/wan_wrapper.py#L612-L636" target="_blank" rel="noopener"><code>_convert_flow_pred_to_x0</code></a> 找到当前时间步对应的 \(\sigma_t\)，用双精度计算再转回原精度：</p>
+<div class="formula">$$\hat x_0=x_t-\sigma_t\,\hat v_\theta.$$</div>
+<p>包装器同时返回 <code>flow_pred</code> 与 <code>pred_x0</code>。流式 pipeline 取后者作为当前去噪估计，再加到下一较低时间步的噪声；最后一步的 <code>pred_x0</code> 才作为干净 latent 送去解码。这把论文的 flow matching 公式与真正的采样循环接上了。</p>
+
+<h4>⑨ 训练前向：公开的是 clean/noisy 双分支和掩码，不是完整 DMD 训练器</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2553-L2564" target="_blank" rel="noopener"><code>forward</code></a> 是训练/推理总开关：只要 <code>torch.is_grad_enabled()</code> 且传入 KV，就删除缓存参数并改走 <code>_forward_train</code>；无梯度且传入 KV 才走 <code>_forward_inference</code>。注释特别说明蒸馏/采样训练常是 <code>eval()+grad enabled</code>，所以不能用 <code>self.training</code> 判断。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L2278-L2529" target="_blank" rel="noopener"><code>_forward_train</code></a> 先像推理一样处理带噪 <code>x</code>，但用 <code>clean_x is not None</code> 创建 teacher-forcing mask。若存在 <code>clean_x</code>，它也做相同的 patch 与动作注入，使用 <code>aug_t</code> 生成自己的时间调制；随后把 <code>[ref,clean,noisy]</code> 沿 token 轴拼接。30 层结束后，<code>noisy_branch_start</code> 把参考和 clean 分支切掉，只对 noisy 分支运行输出头并返回 flow。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L1864-L1917" target="_blank" rel="noopener"><code>_prepare_teacher_forcing_mask_with_ref_i2v</code></a> 明确规定：参考 query 只看参考；clean query 看到当前块及以前的 clean 历史；noisy query 看自己的当前 noisy 块和更早 clean 历史；视频 query 都可读参考。这样“真实历史、带噪目标”的信息边界由注意力实现，而不是把 clean 目标直接泄漏给 noisy query。</p>
+<div class="note-warn"><b>公开边界必须说死：</b>这个 commit 有模型训练前向、梯度检查点和 teacher-forcing 掩码，也有名为 <code>long_forcing_dmd.yaml</code> 的推理配置；但没有公开外层数据采样、DMD/LongForcing 损失、optimizer、反向传播与训练调度闭环。因此可以解释这些接口怎样承载训练，不能据此写出一份声称来自官方的逐步反向训练算法。RSI、FantasyEvo 与 Halo 训练同理仍属论文层描述。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World/tree/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris" target="_blank" rel="noopener">固定版本 Iris 源码目录 ↗</a> · <a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris/blob/main/config.json" target="_blank" rel="noopener">发布权重结构配置 ↗</a></p></section>
 <section class="note"><h3 id="n-5">5 EventAlign：每段提示怎样只指导自己的事件（原文 §4.3）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>视频与音频 latent 的时间分辨率不同，怎样让它们共享同一事件提示？跨事件的物理连续性又为什么不能被硬切开？</div>
 <p>全局描述和每条局部事件提示分别编码，并保留 token 范围。每个视频 latent 按编码器的时间分组映射到源视频时间线，音频 latent 则按自己的时间步长映射。若 latent 区间 \(I_i\) 与多个事件 \(E_k\) 相交，就分给重叠时长最大的事件；完全不相交时没有局部提示：</p>
@@ -90,6 +198,27 @@
 <div class="dia"><div class="dia-title">示意图：局部提示专属，全局与媒体上下文共享</div><div class="dia-row"><span class="lbl">事件 A 区间</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">读提示 A</span><span class="dia-seg w" style="flex:1">屏蔽提示 B</span><span class="dia-seg cmp" style="flex:1">保留全局与媒体历史</span></div></div><div class="dia-row"><span class="lbl">事件 B 区间</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">读提示 B</span><span class="dia-seg w" style="flex:1">屏蔽提示 A</span><span class="dia-seg cmp" style="flex:1">保留全局与媒体历史</span></div></div></div>
 <div class="note-warn"><b>容易读偏的地方：</b>EventAlign 不是把视频切成互不相关的短片。局部语义被隔离，双向教师仍能跨时间读取音视频；学生阶段的因果限制是另一层掩码。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS3" target="_blank" rel="noopener">英文原文 §4.3 ↗</a></p></section>
+<section class="note"><h3 id="n-5-code">5A EventAlign 的公开实现：先分配区间，再按 chunk 分组做交叉注意力</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“最大重叠时长”在代码里怎样计算？文本 mask 是否真写成一张巨大的 \(-\infty\) 矩阵？视频 token 怎样只拿到自己的那段提示？</div>
+<p>公开的 Iris-BiT 教师提供对应实现，文件名叫 <code>chunkwise_prompt</code>。<b>请对照原文图 4 下半部分的掩码表：</b>图中每一行“哪个媒体 query 能读哪个文本 key”，在代码里先由 <code>build_chunkwise_cross_attn_ids</code> 变成每个 query 的事件编号，再由 <code>_chunkwise_forward</code> 把同编号 query 和该事件文本放进同一次 attention。它不是给 512-token 文本直接加一张全连接 mask，而是<b>先路由、再分组计算</b>，数学效果相近但工程实现不同。图里的叉对应“根本没有被分进这一组”，不是必须实际存储一个 \(-\infty\)。</p>
+<h4>文本侧：每个事件仍有 384 个全局 token 与 128 个动作 token</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/utils/wan_wrapper.py#L52-L119" target="_blank" rel="noopener"><code>WanTextEncoder._encode_chunkwise</code></a> 读取 <code>frame_ranges</code>、<code>global_prompts</code> 和 <code>action_prompts</code>。相同全局提示先去重编码，再按原事件顺序 <code>index_select</code> 回来，避免重复跑 UMT5；各事件的局部动作提示独立编码。每个事件沿 token 轴拼成 512，最终得到 <code>prompt_embeds [B,C,512,D]</code>，其中 <code>C</code> 是事件数，另返回源视频帧区间和总帧数。</p>
+<h4>路由侧：逐行还原最大重叠规则</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/utils/chunkwise_prompt.py#L43-L145" target="_blank" rel="noopener"><code>build_chunkwise_cross_attn_ids</code></a> 可分成六步：</p>
+<ol>
+<li><b>63–69 行：</b>区间转成 <code>long</code> 张量，要求形状 <code>[B,C,2]</code>；每个区间是半开区间 <code>[start,end)</code>。</li>
+<li><b>79–95 行：</b>检查帧数、latent 数和 token 数均为正，并拒绝负起点、空区间或超过总帧数的区间。</li>
+<li><b>97–118 行：</b>由原始帧数和总 latent 帧数估算时间 stride。Wan 的第 0 个 latent 只代表源帧 0；之后的 latent 各覆盖一组源帧，末尾被总帧数截断。</li>
+<li><b>120–123 行：</b>对每个 latent 与每个事件分别算 <code>min(latent_end,event_end)-max(latent_start,event_start)</code>，负值截为 0。这正是 \(|I_i\cap E_k|\)。</li>
+<li><b>124–134 行：</b><code>overlap.max(dim=-1)</code> 取最大重叠事件编号；若某 latent 没有被任何事件覆盖，公开 BiT 代码直接抛错，而论文公式允许“无局部提示”，这是一个具体实现口径差异。</li>
+<li><b>136–145 行：</b>每个 latent 的事件编号用 <code>repeat_interleave</code> 复制给该帧的全部空间 token；参考前缀填 <code>-1</code>，因此不参与任何事件文本分组。</li>
+</ol>
+<p>例如 9 个源帧、3 个 latent、每帧一个空间 token，事件区间为 <code>[0,4)</code> 与 <code>[4,9)</code>：按 Wan 第一帧独立、后续 stride 4 的约定，三个 latent 区间为 <code>[0,1)</code>、<code>[1,5)</code>、<code>[5,9)</code>。第二个 latent 与两事件分别重叠 3 和 1 帧，所以路由为 <code>[0,0,1]</code>（推算）。</p>
+<h4>注意力侧：分组计算等价于屏蔽其他事件，但少了无效 logits</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/wan/modules/backbone.py#L805-L888" target="_blank" rel="noopener"><code>CausalWanCrossAttention._chunkwise_forward</code></a> 先检查 <code>chunk_ids [B,S]</code> 与视频 query 对齐；再为每个 <code>(batch_id,chunk_id)</code> 找出 query 下标，把同组 query 收拢并 padding 到相同长度。文本 K/V 计算一次后可缓存；随后 <code>grouped_k/grouped_v</code> 只选该组事件的 512 个文本 token，执行 attention 与输出投影，最后用 <code>index_copy</code> 把结果散回原视频 token 位置。</p>
+<p>所以信息边界是构造出来的：事件 A 的 query 根本没有与事件 B 的 K/V 一起调用 attention，不需要真的生成“B 位置全为 \(-\infty\)”的稠密矩阵。<code>-1</code> 的参考前缀不属于任何组，在这条 chunkwise 路径中其文本残差为 0；这与论文图里“参考可读全局条件”的抽象画法不能直接视为同一实现。</p>
+<div class="note-warn"><b>不要把两份公开代码拼成不存在的第三份：</b>Iris 在线学生使用单一 384+128 上下文；Iris-BiT 教师公开了按源帧区间分组路由。Halo 的音视频双模态 EventAlign 没有公开源码，因此论文里的音频映射和共享语义仍只能由论文支持。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/utils/chunkwise_prompt.py" target="_blank" rel="noopener">固定版本路由源码 ↗</a> · <a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/wan/modules/backbone.py#L803-L930" target="_blank" rel="noopener">固定版本交叉注意力源码 ↗</a></p></section>
 <section class="note"><h3 id="n-6">6 物理引导 RSI：从失败诊断到数据与策略更新（原文 §4.4）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>模型反复漏掉某类物理后果时，怎样决定下一步收集什么数据？RSI 为什么说同时修改模型和数据构建策略，而不只是增加样本？</div>
 <p>第 \(t\) 轮模型 \(M_t\) 在固定场景、控制和事件条件下生成 rollout。评估覆盖碰撞、重力、NPC 接触、表面互动和长期记忆，并区分“动作没有执行”和“动作执行了但物理结果不对”。对诊断组 \(g\)，归一化得分和缺口为：</p>
@@ -110,20 +239,76 @@
 <p><b>第一阶段是 teacher forcing。</b>从双向教师初始化，把跨块注意力改成因果掩码；训练历史使用干净真实 latent，目标块则加噪。EventAlign 掩码与因果掩码分别决定局部文本和过去媒体中哪些内容可用。</p>
 <p><b>第二阶段是 ODE 蒸馏。</b>用因果参考模型在相同历史、控制和文本下产生去噪轨迹，把中间噪声状态与干净终点配对，训练学生用更少去噪步直接预测终点。参考模型和学生看到相同因果上下文，避免训练信息与在线输入错位。</p>
 <p><b>第三阶段是 LongForcing。</b>在线生成不断使用学生自己的输出，误差会积累成场景漂移或音画错位。LongForcing 把分布匹配监督扩展到学生自己生成的长轨迹，并用长视野教师覆盖短训练片段中少见的历史状态。</p>
-<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-05-causal-student.svg" alt="ABot-World-0.5 原文图 5：teacher forcing、ODE 蒸馏、LongForcing 和流式 rollout 的三阶段过程" width="1298" height="682" loading="lazy"></div><figcaption><b>原文图 5。怎么看：</b>从左到右读三个阶段：先把双向教师改成使用真实历史的因果学生，再学习少步去噪，最后在学生自己的长轨迹上监督。最右侧每个新音视频 chunk 都追加进历史，同时交给 FantasyDecoder 输出。<a href="https://arxiv.org/html/2612.05986v1#S4.F5" target="_blank" rel="noopener">查看原图与图注 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-05-causal-student.svg" alt="ABot-World-0.5 原文图 5：teacher forcing、ODE 蒸馏、LongForcing 和流式 rollout 的三阶段过程" width="1298" height="682" loading="lazy"></div><figcaption><b>原文图 5。怎么看：</b>从左到右读三个阶段：先把双向教师改成使用真实历史的因果学生，再学习少步去噪，最后在学生自己的长轨迹上监督。最右侧每个新音视频 chunk 都追加进历史，同时交给 FantasyDecoder 输出。<a href="https://arxiv.org/html/2612.05986v1#S4.F5" target="_blank" rel="noopener">查看原图与图注 ↗</a> · <a href="#n-7-code">逐阶段对照训练/推理源码 ↓</a></figcaption></figure>
 <div class="note-warn"><b>容易读偏的地方：</b>少步蒸馏降低每块计算，但不证明长滚动一定保持物理正确；LongForcing 的目的正是适应自生成历史，其效果仍需长时独立评测。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS5" target="_blank" rel="noopener">英文原文 §4.5 与图 5 ↗</a></p></section>
+<section class="note"><h3 id="n-7-code">7A 推理源码：一块视频为什么需要 4 次去噪加 1 次 clean-KV 前向</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“逐块流式”在外层循环里怎样推进？为什么生成完不能立刻把当前 noisy 状态留给下一块？KV cache、文本 cache 和首帧分别在哪一步更新？</div>
+<p><b>先对照上方原文图 5 的四个横向阶段：</b>Teacher Forcing 对应公开 <code>_forward_train(clean_x,...)</code> 与双分支 mask；ODE Distillation 和 LongForcing 在图中是训练阶段，但公开仓库没有对应外层损失与优化循环，不能给它们虚构函数；最右 Streaming Rollout 则完整落到下面的 <code>generate_next_block</code> 和 KV cache。原图回答“训练理念怎样演进”，源码回答“当前公开运行时每块实际做什么”。</p>
+<h4>外层：每块只准备新噪声、新动作和必要的提示更新</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/stream_cli.py#L54-L113" target="_blank" rel="noopener"><code>stream_cli.main</code></a> 先装载 pipeline，创建 <code>[1,3,48,44,80]</code> 的噪声，设置文本、五槽参考图和首帧。进入 <code>for block in range(args.blocks)</code> 后，每块先根据按键调度更新局部描述；第 0 块之后调用 <code>set_first_frame_latent(None)</code>，避免把最初图片重复塞入每一块；再设置当前动作并调用 <code>generate_next_block(noise)</code>。</p>
+<p>返回 latent 后立即 <code>randn_like</code> 准备下一块独立噪声，并调用 <code>decode_block_and_write</code> 输出当前块。生成历史不通过“把全部旧像素重新编码”获得，而是留在 DiT 的 KV cache 里；首帧也不是每块都重新作为 query 输出。</p>
+<h4>内层：四次 pred_x0 与加噪，再单独写干净历史</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L345-L494" target="_blank" rel="noopener"><code>generate_next_block</code></a> 是部署时最重要的函数，逐段读如下：</p>
+<ol>
+<li><b>350–361 行：</b>读出噪声形状；首块在参考条件已经就绪后重新核对缓存容量，避免参考 token 挤占视频窗口。</li>
+<li><b>373–397 行：</b>独立首帧模式先以时间步 0 跑一次干净首帧，把首帧 K/V 放入缓存，并把 <code>current_start_frame</code> 推到 1；旧式替换模式则把噪声第 0 帧替换成首帧 latent。</li>
+<li><b>420–436 行：</b>遍历四个去噪时间步，构造 <code>[B,F]</code> 时间步；调用 generator，拿到 <code>flow_pred,denoised_pred</code>。当前块查询能读历史缓存和当前块，但不能读未来块。</li>
+<li><b>438–465 行：</b>若不是最后一步，用 <code>scheduler.add_noise(denoised_pred,randn,next_timestep)</code> 得到下一噪声状态；最后一步直接令 <code>noisy_input=denoised_pred</code>。所以下一时间步不是简单把上一次 flow 再加回去。</li>
+<li><b>467–485 行：</b>以 <code>context_noise=0</code> 对最终干净块再跑一次 generator。这个 pass 不追求另一份输出，而是用干净上下文覆盖当前块的 K/V，供后续块读取。</li>
+<li><b>487–494 行：</b>推进 <code>current_start_frame += F</code>，同步 CUDA 流并计时；若开头有独立首帧，把它与新生成块拼回输出一次。</li>
+</ol>
+<p>这就是报告“四次去噪加一次 clean-KV pass”的代码落点。外层 <code>torch.inference_mode()</code> 关闭梯度；但同一个模型类在训练时可通过 <code>clean_x</code> 与 BlockMask 走双分支，不需要真的分配推理 KV。</p>
+<div class="dia"><div class="dia-title">一个在线块的五次主干前向</div><div class="dia-flow"><div class="dia-box data">噪声 x₁₀₀₀</div><span>→</span><div class="dia-box enc">t₁ → x̂₀<br>t₂ → 加噪</div><span>→</span><div class="dia-box enc">t₃ → x̂₀<br>t₄ → 干净块</div><span>→</span><div class="dia-box pred">context_noise=0<br>重写当前块 K/V</div><span>→</span><div class="dia-box">解码并推进 3 帧</div></div><div class="dia-note">依据公开 pipeline 整理；四个具体 scheduler 时间步由配置映射。clean pass 的目的不是多生成一块。</div></div>
+<h4>KV cache：21 帧窗口加 1280 个参考 token，每层各有一份</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L859-L892" target="_blank" rel="noopener"><code>_initialize_kv_cache</code></a> 计算容量为 <code>local_attn_size*frame_seq_length+extra_tokens</code>。默认即 \(21\times880+5\times256=19760\) 个 token（推算）。30 层分别分配 K、V，形状都是 <code>[B,19760,24,128]</code>；仅这些 BF16 主缓存约为 \(30\times2\times19760\times24\times128\times2/2^{30}\approx6.79\) GiB（推算，不含激活、权重、文本缓存和优化路径的额外缓冲）。相对 RoPE 路径让 <code>k_raw</code> 与 <code>k</code> 共享存储，避免再分配一个同形原始 K。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/wan/modules/causal_model.py#L663-L1130" target="_blank" rel="noopener"><code>CausalWanSelfAttention</code> 的缓存分支</a>先做 Q/K/V 与归一化，再按参考前缀、保留 sink 和最近视频窗口分区。空间 token 数固定为 880，窗口滚动时按整帧对齐；容量不足就把最旧局部 K/V 移出，将保留段左移，再写入当前块。query 只对“参考 + 可见近期视频”做 attention，最后更新 <code>global_end_index</code> 与 <code>local_end_index</code>。</p>
+<p>四次去噪调用使用相同 <code>current_start</code>，当前块的缓存位置会被反复重写；最后 clean pass 才留下正确的下一块历史。文本 K/V 则另有 30 份 <code>[B,512,24,128]</code> 缓存，只有提示变化时通过 <code>is_init=False</code> 失效。两套缓存不能混为一个。</p>
+<h4>BiT 教师：全片双向注意力与 48 步 CFG 是另一条推理路径</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/utils/teacher.py#L15-L46" target="_blank" rel="noopener"><code>BidirectionalTFScoreAttention</code></a> 明确拒绝 KV cache。普通视频 Q/K 对整段使用 RoPE 后做 dense attention；有参考图时，参考 query 只看参考，而视频 query 读取“全部参考 + 全部视频”。<code>BidirectionalTeacher</code> 再把每个 block 的 self-attention 替换成这个类，并使用绝对 RoPE。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/cli.py#L185-L207" target="_blank" rel="noopener">教师 CLI 的第 185–207 行</a>一次创建整段噪声，默认执行 48 个 scheduler step。开启 CFG 3.0 时，<a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/cli.py#L28-L34" target="_blank" rel="noopener"><code>guided_flow</code></a> 每步分别跑正向与负向条件，计算 \(v_{neg}+3(v_{pos}-v_{neg})\)；负向条件还把动作清零、动作 scale 设为 0。每步结束强制首 latent 回到 anchor，最后整段 VAE 解码。因此不能把教师的 48×2 次前向与学生的 4+1 次滚动前向混算 FPS。</p>
+<div class="note-warn"><b>训练与推理的分界：</b>公开代码能证明教师如何做双向采样、学生如何做少步流式采样，也能证明 teacher-forcing 前向怎样屏蔽信息；但“从教师到学生的 DMD/LongForcing 参数更新”没有外层训练源码。论文的训练阶段图不能被当成已经公开可运行的训练脚本。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L345-L494" target="_blank" rel="noopener">学生流式主循环源码 ↗</a> · <a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/bit/utils/teacher.py" target="_blank" rel="noopener">BiT 双向教师源码 ↗</a></p></section>
 <section class="note"><h3 id="n-8">8 流式部署：FantasyDecoder 与运行时的两本账（原文 §4.6）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>为什么生成 latent 之后，解码也可能成为交互瓶颈？FantasyDecoder 怎样减少计算，报告中的 FPS 又分别包含什么？</div>
 <p>每次迭代结合当前控制和滑动历史产生新 chunk，再把同一 chunk 用于更新生成历史和输出媒体。FantasyDecoder 在块内使用双向注意力、块间使用因果注意力，并保留有界的上一 chunk KV 状态，避免解码历史无限增长。</p>
 <p>它先做时间上的细化，在紧凑 latent 空间网格上进行时空注意力，再扩展到完整像素。相对空间两个轴都先扩大 8 倍的基线，细化 token 数少 \(8^2=64\) 倍，二次注意力成本的理想量级为 \(64^2=4096\) 倍（论文数值；这也是由复杂度形状得到的解释）。</p>
-<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-06-streaming-runtime.svg" alt="ABot-World-0.5 原文图 6：流式生成、FantasyDecoder 的块内双向与块间因果注意力及有界 KV 缓存" width="1774" height="1247" loading="lazy"></div><figcaption><b>原文图 6。怎么看：</b>上层是控制与有界历史进入下一块，下层展开音视频解码路径。块内允许双向，未来和被替换出的旧块被屏蔽；每个阶段只保留上一块的 KV。图例同时提醒读者：格子和颜色是机制示意，不直接给实际 latent 数或上采样倍率。<a href="https://arxiv.org/html/2612.05986v1#S4.F6" target="_blank" rel="noopener">查看原图与图注 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="abot-world-0-5/fig/figure-06-streaming-runtime.svg" alt="ABot-World-0.5 原文图 6：流式生成、FantasyDecoder 的块内双向与块间因果注意力及有界 KV 缓存" width="1774" height="1247" loading="lazy"></div><figcaption><b>原文图 6。怎么看：</b>上层是控制与有界历史进入下一块，下层展开音视频解码路径。块内允许双向，未来和被替换出的旧块被屏蔽；每个阶段只保留上一块的 KV。图例同时提醒读者：格子和颜色是机制示意，不直接给实际 latent 数或上采样倍率。<a href="https://arxiv.org/html/2612.05986v1#S4.F6" target="_blank" rel="noopener">查看原图与图注 ↗</a> · <a href="#n-8-code">逐组件对照 FantasyDecoder 源码 ↓</a></figcaption></figure>
 <div class="table-wrap"><table><caption>原文表 1：480p、22 帧的视频重建与解码性能；各指标方向见表头</caption><thead><tr><th scope="col">解码器</th><th scope="col">PSNR ↑</th><th scope="col">LPIPS ↓</th><th scope="col">Flicker ↓</th><th scope="col">FPS ↑</th><th scope="col">内存 GiB ↓</th></tr></thead><tbody><tr><td>Wan2.2 causal</td><td>32.68</td><td>0.0582</td><td>0.02252</td><td>8.31</td><td>8.46</td></tr><tr><td>LightVAE</td><td>28.76</td><td>0.1243</td><td>0.03384</td><td><b>448.29</b></td><td><b>0.255</b></td></tr><tr><td>FantasyDecoder</td><td><b>33.47</b></td><td><b>0.0516</b></td><td><b>0.01939</b></td><td>68.63</td><td>1.673</td></tr></tbody></table></div>
 <p>相对 Wan2.2 causal，FantasyDecoder 的 PSNR 高 0.79 dB，LPIPS 与 flicker 分别低 11.3% 和 13.9%，吞吐高 8.26 倍、峰值显存低 80.2%。但 LightVAE 的纯解码 FPS 和内存仍更好，说明“最佳质量”和“最高吞吐”不是同一行。</p>
 <p>Iris 的运行时还通过连续 KV 元数据视图、共享 QKV 量化、复用动作适配器中间结果、RoPE 与缓存融合及固定内存传输减少开销。单张 RTX 5090、1280×704、batch 1、每块三个视频 latent、四次去噪加一次 clean-KV pass 时，LightVAE 完整运行从 15.60 到 21.05 FPS，提升 34.9%；FantasyDecoder 版本为 16.97 FPS，并额外使用 SageAttention2、FP8 和共享量化。</p>
 <p>Halo 在一张 B200 上报告 480p 24 FPS，在四张 B200 上报告 720p 24 FPS。这里的端到端测量排除了视频编码、网络传输和显示；而“24 FPS 播放速率”也不等于用户动作到画面的完整响应延迟。</p>
 <div class="note-warn"><b>结果的份量：</b>不同解码器、硬件、精度和测量边界不能混比。论文在讨论中明确指出吞吐不等于 input-to-output latency；少步、压缩历史和低精度还可能改变长期物理稳定性。</div>
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS6" target="_blank" rel="noopener">英文原文 §4.6、图 6、表 1–2 ↗</a></p></section>
+<section class="note"><h3 id="n-8-code">8A FantasyDecoder 与前端源码：latent 怎样逐块变成可播放画面</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“先在紧凑 latent 网格细化，再扩展空间与时间”对应哪些层？有界缓存具体存什么？键盘事件又怎样从浏览器进入这条生成循环？</div>
+<p><b>先对照上方原文图 6 的上下两层：</b>上层“历史 + 当前控制 → 新 chunk”由前一节的 DiT pipeline 完成；下层解码器才对应本节 <code>FlashDecoder</code>。图中紧凑网格对应 <code>latent_proj + backbone</code>，时间展开对应 <code>temporal_up + refinement</code>，完整像素对应 <code>SpatialHead.pixel_shuffle</code>；每层旁边的 KV 不是抽象数据库，而是 <code>LayerCache(key,value,positions,groups)</code>。下面按这张图从左到右读代码。</p>
+<h4>装载与接口：FantasyDecoder 只负责解码，输入已经归一化</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/inference.py#L23-L61" target="_blank" rel="noopener"><code>FantasyDecoder.__init__</code></a> 从 checkpoint 同时读取模型配置和权重，创建 <code>FlashDecoder</code>，用 <code>strict=True</code> 装载，再设 eval 并关闭梯度。它强制 Wan2.2 的 48 通道约定；<code>z_dim</code> 与 <code>upsampling_factor</code> 暴露给外层 pipeline。构造时还会从训练配置读取默认 chunk 大小和 chunk 内是否因果，但读取配置不等于公开训练代码。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/inference.py#L105-L140" target="_blank" rel="noopener"><code>decode_to_pixel</code></a> 检查 <code>[B,T,48,H,W]</code>，缓存模式要求 batch 1；随后换成 <code>[B,48,T,H,W]</code>，按 checkpoint 参数精度执行。源码明确写着输入已由 Wan2.2 encoder/DiT 归一化，<b>不能再次减 mean、除 std</b>。<code>encode_to_latent</code> 直接抛 <code>NotImplementedError</code>，因为首帧仍由单独的 Wan2.2 encoder 编码。</p>
+<h4>模型拼装：latent 投影 → 紧凑时空主干 → 时间细化 → 空间输出头</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py#L299-L308" target="_blank" rel="noopener"><code>FlashDecoder.__init__</code></a> 只有五个核心成员，依次是：</p>
+<ol>
+<li><code>latent_proj</code>：把每个空间位置的 48 通道 latent 映到 Transformer 宽度。</li>
+<li><code>backbone</code>：在原来的 latent 时间/空间网格上运行多层 Transformer。</li>
+<li><code>temporal_up</code>：把每个 latent 时间位置扩成多个时间槽。</li>
+<li><code>refinement</code>：在扩展后的时间网格再做时空 Transformer。</li>
+<li><code>spatial_head</code>：两层 MLP 后用 <code>PixelShuffle(16)</code> 把通道折回高宽，输出 3 通道像素。</li>
+</ol>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/config.py#L7-L26" target="_blank" rel="noopener"><code>FlashDecoderConfig</code></a> 的类默认值给出一种基准结构：宽度 1536、主干 20 层、refinement 2 层、24 个 Q 头与 3 个 KV 头、时间倍率 4、空间倍率 16、缓存窗口 2 帧。实际 checkpoint 可通过其 <code>config.model</code> 覆盖这些字段，所以未读取具体权重配置时，应把这些称为代码默认值，而不是已核验的发布模型最终尺寸。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py#L338-L417" target="_blank" rel="noopener"><code>stream_chunk</code></a> 把 <code>[B,C,F,H,W]</code> 重排成 <code>[B,F×H×W,C]</code>，再投影为 token。主干收到三维 <code>(t,h,w)</code> 位置；时间上采样后，Wan 布局的第 0 个 latent 只保留最后一个扩展槽，后续 latent 默认各保留 4 槽，所以 \(F\) 个 latent 对应 \(1+4(F-1)\) 个输出帧（按默认倍率推算）。最后空间头把 <code>[B,F_out,H,W,C]</code> 变为 <code>[B,F_out,3,16H,16W]</code>。</p>
+<h4>逐层缓存：GQA 减少 K/V 头，位置重定基避免无限增长</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py#L73-L167" target="_blank" rel="noopener"><code>LayerCache、StreamingState 与 GQAAttention</code></a> 共同维护状态。每层 cache 存 K、V、三维位置和可选 chunk 组号；<code>StreamingState</code> 分别保存 backbone 与 refinement 的层缓存，以及已见 latent 帧数。Q 有完整头数，K/V 用较少头数，注意力时共享 KV 头，这就是 GQA。</p>
+<p>forward 先对当前 x 做 Q/K/V 投影和 RMSNorm；Q 立即施加 3D RoPE，K 则以未旋转形式进缓存。读取旧缓存时，把旧时间位置平移到负区间，再对“旧+新”K 按新相对位置旋转。这样既保留跨块相对距离，又不必让位置编号随 rollout 无限增长。计算后 <code>keep=min(cache_tokens,k_all.shape[2])</code> 只保留末尾窗口；默认 <code>causal_within_chunk=False</code> 时同一次调用内可双向，旧块通过缓存提供历史，未来块尚不存在。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py#L182-L208" target="_blank" rel="noopener"><code>TransformerBlock</code></a> 的结构是两次残差：先 <code>x=x+attention(RMSNorm(x))</code>，再 <code>x=x+SwiGLU-MLP(RMSNorm(x))</code>。<a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py#L282-L296" target="_blank" rel="noopener"><code>SpatialHead</code></a> 最后把每 token 投影为 <code>3×16²</code> 个值，经 pixel shuffle 还原空间像素。它没有生成动作或电机命令。</p>
+<h4>跨调用缓冲：尾块何时输出，重置时清掉什么</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/inference.py#L63-L103" target="_blank" rel="noopener"><code>decode_stream/reset_streaming_state</code></a> 把新 latent 与上次未完成尾段拼接；不足一个完整 group 时返回 <code>None</code>，足够时只解码完整组，剩余部分 detach 后 clone 到 <code>_pending_latents</code>。只有 <code>final=True</code> 才允许输出尾部。reset 同时清除层缓存、流形状和 pending latent；设备或 dtype 改变也触发 reset，避免把旧 GPU/旧精度缓存误用到新流。</p>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/pipeline/causal_inference.py#L497-L513" target="_blank" rel="noopener"><code>decode_block_and_write</code></a> 把像素从 \([-1,1]\) 映射到 \([0,255]\)，转成 uint8，再逐帧交给 writer。交互版 writer 是内存中的 <code>FrameCapture</code>，CLI 版则是 MP4 writer；同一个生成/解码核心因此能接不同输出端。</p>
+<h4>交互闭环：键盘在 worker 外被采样，播放节奏又在 worker 外控制</h4>
+<p><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/web_client/inference.py#L37-L100" target="_blank" rel="noopener"><code>web_client._inference_worker</code></a> 在后台线程循环：读取键盘快照、把技能或基本动作变成本块局部文本、必要时重编文本、调用 <code>set_act</code> 与 <code>generate_next_block</code>、解码，再把 <code>(frames,block_elapsed,...)</code> 放进有界队列。<a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/web_client/inference.py#L218-L309" target="_blank" rel="noopener">主 Gradio 循环</a> 从队列取帧、写 MP4、逐帧 yield，并按上一块生成耗时安排播放间隔。</p>
+<p>完整分工因此是：<b>浏览器/桌面输入 → Gradio 状态 → worker 动作与文本条件 → DiT 生成 → FantasyDecoder → 队列 → 页面逐帧播放</b>。播放端不会反向驱动物理仿真；它显示的是模型预测的下一观察。队列解耦了生成与 UI，却不能消除首块生成延迟，也不能把播放 FPS 当成键盘到画面的响应延迟。</p>
+<div class="note-warn"><b>源码级结论：</b>Iris 的“世界状态”分散在滚动 DiT KV、文本缓存、首帧/参考前缀和解码器状态中，没有一个公开的结构化场景对象。它能统一多种交互，是因为这些外部信号都被编码为条件并生成视频；这不等于内部已有通用物理引擎或真实机器人控制器。</div>
+<p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/abot_world/iris/fantasydecoder/model.py" target="_blank" rel="noopener">FantasyDecoder 模型源码 ↗</a> · <a href="https://github.com/amap-cvlab/ABot-World/blob/ad97aac0bf68ad3751e8927da2699f42fc5637b7/web_client/inference.py#L37-L100" target="_blank" rel="noopener">交互 worker 源码 ↗</a></p></section>
 <section class="note"><h3 id="n-9">9 FantasyEvo：把实时指令变成模型能执行的提示（原文 §4.7）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>标注者能看完整视频后写事件，用户却必须在结果发生前下指令，这个差异怎样弥合？为什么每种模型需要单独学习提示规则？</div>
 <p>用户可能只说“让她慢慢走过浅水”。提示 agent 需要解析指代、补出可见后果、估计事件时间，并维护全局场景。即使文字写出了“涟漪”，不同模型也可能因措辞和组织方式不同而无法生成，所以 Iris 与 Halo 各自学习一个 prompt harness。</p>
@@ -143,12 +328,12 @@
 <p class="note-links"><a href="https://arxiv.org/html/2612.05986v1#S4.SS4" target="_blank" rel="noopener">原文 RSI 反馈与策略更新 ↗</a> · <a href="https://arxiv.org/html/2612.05986v1#S4.SS7" target="_blank" rel="noopener">原文 FantasyEvo ↗</a></p></section>
 <section class="note"><h3 id="n-9-open">9B 开源到什么程度：能下载运行，不等于整套训练基建开放</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>Iris-5B 是否真的开放？能不能自己下载体验？论文里的 Halo、训练数据、RSI 和 FantasyEvo 基建是否也一并公开？</div>
-<div class="table-wrap"><table><caption>截至本页核查时的公开组件；未列出不代表永远不开源</caption><thead><tr><th scope="col">组件</th><th scope="col">公开情况</th><th scope="col">能用来做什么</th></tr></thead><tbody><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris" target="_blank" rel="noopener">Iris-5B</a></td><td>权重公开</td><td>下载因果模型、VAE、文本编码器及 FantasyDecoder 等配套权重</td></tr><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris-BiT" target="_blank" rel="noopener">Iris-BiT</a></td><td>双向教师权重公开</td><td>运行全片双向参考模型</td></tr><tr><td><a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">ABot-World 仓库</a></td><td>公开，标注 Apache 2.0</td><td>安装、Gradio/CLI 推理、六个交互示例、FantasyDecoder 等</td></tr><tr><td>Halo-30B</td><td>模型表中未列公开权重</td><td>当前公开材料主要提供报告与演示</td></tr><tr><td>训练语料与完整训练/RSI/FantasyEvo 基建</td><td>未见同等开放</td><td>不能直接据此复现完整数据生产、训练和规则演化管线</td></tr></tbody></table></div>
+<div class="table-wrap"><table><caption>截至本页核查时的公开组件；未列出不代表永远不开源</caption><thead><tr><th scope="col">组件</th><th scope="col">公开情况</th><th scope="col">能用来做什么</th></tr></thead><tbody><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris" target="_blank" rel="noopener">Iris-5B</a></td><td>权重公开</td><td>下载因果模型、VAE、文本编码器及 FantasyDecoder 等配套权重</td></tr><tr><td><a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris-BiT" target="_blank" rel="noopener">Iris-BiT</a></td><td>双向教师权重公开</td><td>运行全片双向参考模型</td></tr><tr><td><a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">ABot-World 仓库</a></td><td>公开，标注 Apache 2.0</td><td>安装、Gradio/CLI 推理、六个交互示例、FantasyDecoder 等</td></tr><tr><td><a href="https://huggingface.co/datasets/acvlab/ABot-World-Explorer-500h" target="_blank" rel="noopener">Explorer-500h</a> / <a href="https://huggingface.co/datasets/acvlab/ABot-World-Explorer-4D" target="_blank" rel="noopener">Explorer-4D</a></td><td>另开放的相关数据集，标注 Apache-2.0</td><td>分别提供 30,969 和 20 条记录及视频/标注；4D 另有深度文件。它们属于早期 Explorer 工作，不等于本报告完整训练集</td></tr><tr><td>Halo-30B</td><td>模型表中未列公开权重</td><td>当前公开材料主要提供报告与演示</td></tr><tr><td>本报告完整训练语料与完整训练/RSI/FantasyEvo 基建</td><td>未见同等开放</td><td>不能直接据此复现完整数据生产、训练和规则演化管线</td></tr></tbody></table></div>
 <p>官方提供 Hugging Face 与 ModelScope 下载，以及 Gradio 启动命令：</p>
 <pre><code class="lang-py">hf download acvlab/ABot-World-0-5-5B-Iris --local-dir checkpoints/ABot-World-0-5-5B-Iris
 bash web_client/run.sh</code></pre>
 <p>因此，做后续研究时可以把公开 Iris 当作真实起点，而不是只看论文示意图；但要区分“能运行公开模型”“能复现报告中的训练结果”和“能改造整套数据基建”。公开仓库以推理、交互和解码组件为主，本次树状文件检查未找到完整的 PhysTracer、RSI 或 FantasyEvo 训练实现。第三方依赖仍需遵守仓库的 NOTICE 与对应许可。</p>
-<div class="note-warn"><b>容易读偏的地方：</b>Apache 2.0 仓库、开放 Iris 权重、开放训练数据是三个不同层次。Halo 未公开、数据未开放，不妨碍你修改公开 Iris；但缺少训练管线和数据会影响你复现原训练配方。</div>
+<div class="note-warn"><b>容易读偏的地方：</b>Apache 2.0 仓库、开放 Iris 权重、开放相关数据集是三个不同层次。Halo 与本报告完整训练语料未公开，不妨碍你修改公开 Iris 或使用 Explorer 数据；但缺少完整训练管线和原始数据配比会影响你复现原训练配方。</div>
 <p class="note-links"><a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">官方代码与使用文档 ↗</a> · <a href="https://huggingface.co/acvlab/ABot-World-0-5-5B-Iris" target="_blank" rel="noopener">Iris-5B 权重与文件 ↗</a></p></section>
 <section class="note"><h3 id="n-10">10 评测：319 个物理案例与 WBench 是两种证据（原文 §5.1）</h3>
 <div class="note-ask"><b>这一节要回答的问题：</b>物理基准怎样把视频变成 0–100 分？它与公开 WBench Navigation 的比较分别能说明什么？</div>
@@ -216,9 +401,9 @@ bash web_client/run.sh</code></pre>
 <h2 id="authors">作者与贡献者</h2>
 <p>报告以 ABot-World Team 署名。原文 §8 按 Foundation Model、Data、Benchmark 和 Engineering 团队列出贡献者，并列 Mu Xu 与 Ning Guo 为项目赞助者；Fan Jiang、Hongyu Pan、Yilun Chen、Zhicheng Liu、Junnan Lai 等标记为相应团队 Tech Lead。本页不把团队署名改写成不完整的个人作者列表。</p>
 <h2 id="impact">影响力</h2>
-<ul><li><b>发表状态</b>：2026-12 技术报告；本页固定解读 arXiv v1，后续修订不自动并入。</li><li><b>公开材料</b>：<a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页</a>提供演示、扩展结果和相关研究入口。</li><li><b>开放范围</b>：<a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">代码与交互示例</a>及 Iris/Iris-BiT 权重公开；Halo 权重、训练数据和完整训练/RSI 基建未见同等公开。</li><li><b>引用</b>：页首使用项目生成的 Semantic Scholar 快照；新论文没有指标时不应手工补数。</li></ul>
+<ul><li><b>发表状态</b>：2026-12 技术报告；本页固定解读 arXiv v1，后续修订不自动并入。</li><li><b>公开材料</b>：<a href="https://amap-cvlab.github.io/ABot-World" target="_blank" rel="noopener">官方项目页</a>提供演示、扩展结果和相关研究入口。</li><li><b>开放范围</b>：<a href="https://github.com/amap-cvlab/ABot-World" target="_blank" rel="noopener">代码与交互示例</a>、Iris/Iris-BiT 权重及相关 Explorer 数据公开；Halo 权重、本报告完整训练语料和完整训练/RSI 基建未见同等公开。</li><li><b>引用</b>：页首使用项目生成的 Semantic Scholar 快照；新论文没有指标时不应手工补数。</li></ul>
 <h2 id="more">延伸阅读</h2>
 <ul><li><a href="../index.html">返回论文书架</a></li><li><a href="overview-interactive-world.html">交互世界模型分类总览</a></li><li><a href="https://yj-official.amap.com/" target="_blank" rel="noopener">高德云境：Phys AI Data 的数据内容与合作入口</a></li><li><a href="test-retnet.html">RetNet：固定状态递归的另一种视角</a></li><li><a href="test-vllm.html">vLLM：流式系统中的缓存与运行时权衡</a></li></ul>
-<p class="license-note">本页为中文精读笔记，并非全文翻译。关键图取自 arXiv v1 原文，保留原图号、来源链接且未做修改；原文未单独标注图件许可，按项目“无明确限制时原图优先”的约定用于论文解读。补充示意图另标本站自绘。数字与结论以 <a href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv v1</a>和官方项目页为准。</p>
+<p class="license-note">本页为中文精读笔记，并非全文翻译。关键图取自 arXiv v1 原文，保留原图号、来源链接且未做修改；原文未单独标注图件许可，按项目“无明确限制时原图优先”的约定用于论文解读。补充示意图另标本站自绘。少量源码摘录来自 Apache-2.0 许可的 <a href="https://github.com/amap-cvlab/ABot-World/tree/ad97aac0bf68ad3751e8927da2699f42fc5637b7" target="_blank" rel="noopener">ABot-World 固定版本</a>，保留函数名与固定行号链接。数字与结论以 <a href="https://arxiv.org/abs/2612.05986v1" target="_blank" rel="noopener">arXiv v1</a>、官方项目页和对应源码为准。</p>
 </main></div><footer class="site-footer">Research Atlas · 论文精读</footer></body>
 </html>
