@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniMax Code 精读：编码 Agent 的 Harness 效率工程</title>
+<meta name="description" content="逐节精读 MiniMax Code 技术报告：推导全部 18 条编号公式，沿固定 commit 逐段阅读 Tool Search、PTC、缓存窗口、压缩、Bunny、浏览器程序与插件源码，并核对实验口径与限制。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="agent-harness" data-node="minimax-code">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head">
+  <div class="kicker">论文精读 · 编码 Agent 与 Harness 工程 · 技术报告 2026</div>
+  <h1>MiniMax Code：同一个模型，为什么完成任务的账单差三倍？</h1>
+  <p class="en-title">MiniMax Code: Harness Engineering for Agent Efficiency</p>
+  <div class="paper-authors">MiniMax Code<sup>1</sup></div>
+  <div class="paper-affil"><sup>1</sup>MiniMax；附录 A 按字母顺序另列 42 位贡献者</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://github.com/MiniMax-AI/minimax-code/blob/main/docs/MiniMax_Code_Technical_Report.pdf" target="_blank" rel="noopener">英文技术报告 ↗</a>
+    <a class="pill" href="https://github.com/MiniMax-AI/minimax-code/blob/main/docs/MiniMax_Code_Technical_Report_ZH.pdf" target="_blank" rel="noopener">官方中文版 ↗</a>
+    <a class="pill" href="https://github.com/MiniMax-AI/minimax-code" target="_blank" rel="noopener">官方源码 ↗</a>
+    <a class="pill" href="overview-agent-harness.html">分类总览</a>
+  </div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读：从账单、公式到真实源码</h2>
+<p class="notes-intro">这页不是模型架构报告：作者明确不讨论模型训练。我们沿一条“同一模型怎样把任务做完、谁来支付成本”的主线，读完整份 53 页报告，并把公开源码放回相应原图与公式旁。源码固定在 <a href="https://github.com/MiniMax-AI/minimax-code/tree/8928e540d8533886f13cb78687616591cc50fe4c" target="_blank" rel="noopener"><code>8928e54</code></a>。青色框补背景，末尾提醒区分“报告结果”“代码证据”和“本站推算”；本站没有调用 M4，也没有重跑任何 benchmark。</p>
+<div id="notes-body">
+
+<section class="note">
+<h3 id="n-0">0 导读：这里的 attention 不是 Transformer 的注意力</h3>
+<div class="note-ask"><b>这篇报告究竟想改变什么？</b>模型 benchmark 通常问“能不能做对”，而日常部署还要问“每个被接受的结果花多少 token、多少人分钟、多少重复建设”。作者把后一个问题变成可测量、可优化的对象。</div>
+<div class="note-pre"><b>先补一点背景：Harness 是模型外的整套执行环境。</b><p>同一个语言模型仍是输入消息、输出文本或工具调用；但工具定义是否常驻、一次工具调用能完成多少工作、历史是否膨胀、谁负责检查交付，都由 harness 决定。可以把它想成“驾驶员、仪表盘和车队调度系统”：发动机能力相同，不代表跑完一单的总成本相同。</p><p>本页的 <b>Attention Efficiency</b> 指人的读写与切换时间；<b>Leverage Efficiency</b> 指技能、插件等可复用能力能否抵消建设与持有成本。它们都不是神经网络里的 attention 权重。</p></div>
+<p>读完本文，你应该能独立完成五件事：从日志算出每个被接受任务的成本；解释工具窗口、PTC 与压缩分别改动哪个成本项；沿真实源码恢复一次 turn 和一次 Bunny 分派；判断一项“更高效”的声明有没有过质量门；指出人类注意力与能力复用证据还缺什么。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="全文阅读地图"><table><caption>报告主线、读者任务与对应源码</caption><thead><tr><th scope="col">主线</th><th scope="col">必须掌握的公式</th><th scope="col">公开实现入口</th></tr></thead><tbody>
+<tr><td>系统为什么省钱</td><td>式 (1)–(5)、(12)–(13)、(18)</td><td><code>PiTurnRunner.runTurn</code>、质量与资源日志</td></tr>
+<tr><td>Token：少传、少读、少往返</td><td>重复上下文账单与缓存差分</td><td><code>mcp-disclosure</code>、<code>run_code</code>、compaction、Browser Core</td></tr>
+<tr><td>Attention：少打断、少切换</td><td>式 (6)–(7)、(9)–(11)、(14)</td><td>Bunny assignment、report、working-state 服务</td></tr>
+<tr><td>Leverage：一次建设，多次复用</td><td>式 (8)、(15)–(17)</td><td>skill catalog、plugin publication、Mini App supervisor</td></tr>
+</tbody></table></div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-01-three-layers.png" alt="原文图 1：三层效率框架，以及同一 M4 在八个 harness 上的分数与每任务 token 成本" width="1060" height="660" loading="lazy"></div><figcaption><b>原文图 1。怎么看：</b>左图从机器 token、人类注意力到团队复用逐层传递；右图横轴是每任务 raw candidate tokens（越低越好），纵轴是分数（越高越好）。MiniMax Code 位于左上方，但“位于 Pareto 前沿”不等于每个质量指标都与对手统计等价。源码版本与详细口径见 <a href="#n-28">§28</a>。<span class="src">原报告 PDF p.1，图 1</span></figcaption></figure>
+<div class="callout code-note"><div class="callout-title">实现坐标与公开边界</div><p>报告的主要实验使用 MiniMax Code <b>0.8.0</b>；本页固定源码的根 <code>package.json</code> 是 <b>0.8.5</b>。官方 <code>docs/open-source-status.md</code> 中仍有 TUI 0.7.2 的旧口径，所以不能把三个版本混成一个。固定 commit 包含“添加官方简体中文版技术报告”的提交，MIT 许可证覆盖代码；公开仓库还是内部 monorepo 经审查后的投影，并非内部全部模型、数据与基础设施。</p></div>
+<div class="note-warn"><b>阅读范围要说清：</b>源码精读覆盖报告核心机制的真实调用链，不是宣称逐行读完整个 monorepo；图中未公开的内部训练、评测基础设施与完整任务数据仍留白。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf" target="_blank" rel="noopener">固定版本英文报告 ↗</a> · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/architecture.md" target="_blank" rel="noopener">官方源码边界说明 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-1">1 引言：为什么“能力相同”仍然可能“贵得不同”（原文 §1）</h3>
+<div class="note-ask"><b>为什么作者不直接再训练一个更强的模型？</b>因为同一 M4 checkpoint 在八个编码 harness、230 个任务上，前六名只差 1.31 个百分点，却产生很大的成本差。这留下了一个可以独立研究的变量：模型之外的执行结构。</div>
+<p>作者把系统写成 \(s=(m,h)\)：\(m\) 是单模型或多模型路由策略，\(h\) 是 harness。模型训练影响能力上限，但一次任务会反复读取工具定义和旧输出；人还会在多个会话间复述约束、轮询进度；一条好不容易形成的工作流也可能只留在某次聊天里。这三种浪费分别对应 Token、Attention 和 Leverage。</p>
+<p>最重要的实验纪律是：<b>成本和质量必须成对出现。</b>如果少读文件导致错改代码，那不是效率；如果删掉困难任务让平均分变高，也不是效率。因此报告给每次节省配上质量门，并在附录区分计划内非劣检验与事后观察。</p>
+<div class="note-warn"><b>不要把摘要里的“matching Claude Code”读成统计证明。</b>表 15 捕获时是 57.59% 对 58.18%，差 −0.59 个百分点；配对 bootstrap 区间跨零说明未分辨出差异，不是证明两者严格相等。MiniMax Code 比 Claude Code 少 57.1% raw tokens，但 standalone pi 的 token 更少、分数也更低。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=3" target="_blank" rel="noopener">英文原文 §1（PDF p.3）↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-2">2 从原图到执行路径：一个用户请求怎样进入模型与工具（原文 §1.3、图 3）</h3>
+<div class="note-ask"><b>原报告图 3 的三层架构在代码里怎样真正启动？</b>如果不先找到真实 turn 入口，后面的“工具搜索”“程序调用”“上下文压缩”就容易只剩产品名。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-03-architecture.png" alt="原文图 3：Token 层的五类机制、Attention 层的协调器与工作状态、Leverage 层的技能插件和 Mini Apps，以及共同质量门" width="1000" height="860" loading="lazy"></div><figcaption><b>原文图 3。怎么看：</b>蓝色是单次/多任务执行里的 token 机制，橙色是人与协调器，绿色是可复用能力，右侧回环把后续任务成本带回前两层。最下方是报告当时评估的 0.8.0；本页源码固定在更晚的 0.8.5 commit，逐项指出实现证据而不是把图当成 API 清单。<span class="src">原报告 PDF p.6，图 3</span></figcaption></figure>
+<div class="note-pre"><b>先补一点背景：turn 不等于一次 HTTP 请求。</b><p>一个 turn 从用户输入开始，可以经历多轮“模型请求 → 工具执行 → 把结果写回历史”，直到 Agent idle。图 4 的 \(N\) 是后者那种模型请求数，不是用户点了几次发送。事件流还必须保持顺序，否则界面可能先看到工具结束、后看到工具开始。</p></div>
+<p>官方架构文档给出 <code>TUI / exec / ACP → CliService → local Applications → Session / Turn / Agent services → Pi / model providers / local tools</code>。在这条链的深处，<a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/pi-turn-runner.ts#L133-L321" target="_blank" rel="noopener"><code>PiTurnRunner.runTurn</code></a> 把各层接起来：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="runTurn 源码逐步阅读"><table><caption><code>runTurn</code> 逐段精读：行号均属于固定 commit</caption><thead><tr><th scope="col">语句块</th><th scope="col">输入、输出与副作用</th><th scope="col">为什么在这里</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/pi-turn-runner.ts#L140-L184" target="_blank" rel="noopener">140–184</a></td><td><code>beginTurn</code> 建指标记录器；<code>newTurn</code> 解析模型配置、工具、流函数和事件桥</td><td>每轮状态不能跨 turn 复用；记录器从入口开始，才能把失败与取消也计入</td></tr>
+<tr><td>186–216</td><td>先发 running frame；再以 system prompt、模型、工具、历史构造 pi Agent；新建 history cursor</td><td>界面先知道开始，历史游标随后决定哪些消息已通知外部</td></tr>
+<tr><td>218–244</td><td><code>setToolHooks</code> 与 <code>setLLMHook</code> 包住工具和模型调用；<code>subscribeEvents</code> 把并行分支汇入串行队列；创建 <code>PtcToolExecutor</code></td><td>这是公式中的 \(N,L_j,\kappa_j,o_j\) 真正产生的地方，也是 PTC 子调用回到正常生命周期的桥</td></tr>
+<tr><td>246–280</td><td>把取消信号接到 <code>agent.abort()</code>；<code>runAgent</code> 驱动到 idle</td><td>已经取消时不应再发模型请求；普通完成、失败和主动停止必须分别记账</td></tr>
+<tr><td>282–321</td><td><code>drain</code> 等事件写完，<code>flushTail</code> 补齐历史，发 terminal frame；<code>finally</code> 解绑、清 PTC 上下文并完成指标</td><td>先排空再终止，避免事件丢失；即使抛错也结清 busy time 和监听器</td></tr>
+</tbody></table></div>
+<p><b>拼回原图：</b>图 3 的 Token Layer 并不替换这段循环，而是在构造工具、调用模型和写历史时改变输入量；Attention Layer 则在其上方创建多个独立 session，再把结构化报告送回一个持久协调会话。Leverage Layer 向这些 session 提供技能与工具。三层共享同一条执行底座，不是三个模型。</p>
+<div class="note-warn"><b>源码快照不是 benchmark 复现。</b>本页只做了静态源码核对；本地源码按固定 commit 补齐所读文件，没有执行完整 monorepo 构建或真实 M4 推理。第三方 pi 和 sandbox-runtime 有各自许可证与上游实现；不能把 import 到一个包名当成已核验其全部内部逻辑。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=4" target="_blank" rel="noopener">英文原文 §1.2–1.3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-3">3 式 (1)：什么才算“有效工作”，失败任务的钱记在哪里（原文 §2.1）</h3>
+<div class="note-ask"><b>为什么不用“每个成功任务平均花多少”这种直觉定义？</b>因为那样可以悄悄丢掉失败 run 的成本。作者先定义被验收的工作，再把所有已调度任务的成本放进分母。</div>
+<div class="note-pre"><b>先区分分数与接受。</b><p>任务 \(x\) 的归一化分数是 \(q(x;s)\in[0,1]\)，接受指示 \(a(x;s)\in\{0,1\}\)。二元基准直接给通过/失败；部分给分基准的严格接受是 \(a=\mathbb 1[q=1]\)。权重 \(w(x)>0\) 可表示任务价值，但本报告实验全部取 \(w\equiv1\)，不是按经济价值加权。</p></div>
+<div class="formula">$$
+W(s)=\sum_{x\in X}w(x)a(x;s),\qquad
+\eta_k(s)=\frac{W(s)}{\sum_{x\in X}c_k(x;s)+c_k^{\mathrm{sh}}(s)}.
+\tag{1}$$</div>
+<p>其中 \(c_k(x;s)\) 是任务 \(x\) 消耗的资源 \(k\)，<b>不论是否被接受</b>；\(c_k^{sh}\) 是无法归到单任务的共享开销，例如跨任务切换。若每个任务等权、二元验收且没有共享成本，\(\eta_{tok}\) 的倒数正是“每个被接受任务的 token 数”。</p>
+<p><b>本站推算：</b>假设四个任务中两个通过，每个权重为 1，成本依次为 8、10、12、20 个单位，另有共享成本 2。则 \(W=2\)，总成本 \(52\)，\(\eta=2/52=0.03846\) 工作/单位，即每个通过任务 26 单位。只平均两个成功任务会给出 \((8+12)/2=10\)，把失败和共享成本都藏起来了。</p>
+<p>总量之比也不等于逐任务效率的均值。设两任务分别“产出 2、成本 10”和“产出 1、成本 100”，总量效率是 \(3/110\)，不是 \((2/10+1/100)/2\)。前者让高成本任务自然地拥有更大分母权重。</p>
+<div class="note-warn"><b>连续分数要另报 \(Q\)。</b>GDPval 这类任务没有自然的二元通过阈值时，报告把平均分 \(Q=|X|^{-1}\sum_xq(x;s)\) 与每任务资源并列。若要写成价值，可令 \(W_Q=|X|Q\)，则 \((C_k/|X|)/Q=C_k/W_Q\)；这不是把连续分数偷偷变成严格通过数。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=6" target="_blank" rel="noopener">英文原文 §2.1、式 (1) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-4">4 式 (2)：一次 harness 改进，换模型后还剩多少（原文 §2.1）</h3>
+<div class="note-ask"><b>“新 harness 省 40%”能不能直接搬到下一代模型？</b>不能。更强模型可能本来就会输出合法参数，使参数修复的价值缩小；上下文账单的结构性优化则可能保留。因此要把增益和跨模型交互分开。</div>
+<div class="formula">$$
+G_k(h_1\mid h_0;m)=\frac{\eta_k(m,h_1)}{\eta_k(m,h_0)},\qquad
+I_k=\frac{G_k(h_1\mid h_0;m_{\mathrm{new}})}{G_k(h_1\mid h_0;m_{\mathrm{old}})}.
+\tag{2}$$</div>
+<p>固定模型 \(m\) 时，\(G_k>1\) 表示每单位资源交付更多被接受工作。再让同一对 harness 在新模型上测一次，\(I_k=1\) 表示增益保持，\(I_k<1\) 表示缩小，\(I_k>1\) 表示新模型反而更受益。</p>
+<p><b>本站构造算例：</b>旧模型上效率从 1 提升到 1.8，故 \(G_{old}=1.8\)；新模型上从 1.4 提升到 2.1，故 \(G_{new}=1.5\)。两代的 \(G\) 都大于 1，但 \(I=1.5/1.8=0.833\)，增益比例正在缩小。这不是“新 harness 变差了”，而是新模型的基线也在变好。</p>
+<p>报告在表 14 给出跨 M3.1-Flash、DeepSeek-V4.1-Flash-1017 与 M4 的对照：Tool Search 的 \(G_{tok}\) 分别为 2.02、1.85、1.87，窗口冻结都近似消除缓存失效；参数修复在 M3.1-Flash 把调用错误率从 3.15% 降到 0.46%，到 M4 则从 0.41% 到 0.31%，已不再显著。结构机制和模型错误补丁因而具有不同生命周期。</p>
+<div class="note-warn"><b>这里还不能据此宣称严格的 \(I_k\) 因果估计。</b>报告的限制部分说明，部分历史 M3.1 行来自更早客户端；下一步才是冻结两个 harness build，在同一套件、同一协议下测 \(I_k\)。此外，单纯增加 token 使分数略升也可能改变 \(\eta\)，所以必须同时看质量门。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=7" target="_blank" rel="noopener">英文原文 §2.1、式 (2) ↗</a> · <a href="#n-27">跨模型实验见 §27</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-5">5 式 (3)–(4)：raw token、加权 token 与人民币是三本账（原文 §2.2）</h3>
+<div class="note-ask"><b>缓存命中很多，为什么仍要关心 token？</b>因为缓存读取不是免费，输出也通常按更高单价计费；而多模型分工后，不同请求连“每个 token 多少钱”都不一样。</div>
+<div class="note-pre"><b>先约定一次请求的输入输出。</b>第 \(j\) 次模型请求有 \(L_j\) 个输入 token，其中 \(\kappa_j\) 命中前缀缓存，产生 \(o_j\) 个输出 token。未缓存输入是 \(L_j-\kappa_j\)，三者不能重复相加。单模型归一化设 \(\alpha_u=1\)，缓存读和输出分别乘 \(\alpha_c,\alpha_o\)。报告常用 \(\alpha_c=0.2,\alpha_o=4\)。</div>
+<div class="formula">$$
+\tau=\sum_{j=1}^{N_{\mathrm{tot}}}\left[\alpha_u(L_j-\kappa_j)+\alpha_c\kappa_j+\alpha_o o_j\right],
+\qquad \eta_{tok}=\frac{W}{\tau}.
+\tag{3}$$</div>
+<p>这不是延迟公式，而是<b>资源权重公式</b>。报告同时保留 raw 输入、缓存、输出和请求数，使读者能换权重重算；站点不会把“weighted token”当成真实 token 的物理数量。</p>
+<p><b>本站按表 15 的网关分项推算：</b>MiniMax Code 的总量约为 152.73M uncached input、4,582M cache reads、20.75M output。代入上式：</p>
+<div class="formula">$$\tau\approx152.73+0.2\times4582+4\times20.75=1152.13\ \text{M weighted tokens}.$$</div>
+<p>除以全部 230 个 assigned tasks 得 \(5.009\)M/task，与表中 5.01M 一致。raw candidate total 则是三项直接相加约 4,755.48M，除以 230 得 20.676M/task。相同事件流经过不同权重，所以出现“raw 少 57.1%、weighted 少 55.1%”而非一个数字。</p>
+<p>当请求 \(j\) 由模型 \(m_j\) 执行，就不能再用统一的 \(\alpha\) 代表价格。令该模型每 token 的普通输入、缓存读、输出单价为 \(p^u_{m_j},p^c_{m_j},p^o_{m_j}\)，得到：</p>
+<div class="formula">$$
+C_{cost}=\sum_{j=1}^{N_{\mathrm{tot}}}\left[p^u_{m_j}(L_j-\kappa_j)+p^c_{m_j}\kappa_j+p^o_{m_j}o_j\right],
+\qquad \eta_{cost}=\frac{W}{C_{cost}}.
+\tag{4}$$</div>
+<p><b>单位检查：</b>若价格用“元/百万 token”，token 数也必须换成“百万”。例如 1M 普通输入按 5 元/M、0.2M 缓存按 0.3 元/M、0.1M 输出按 20 元/M，则成本是 \(5+0.2\times0.3+0.1\times20=7.06\) 元。不能拿式 (3) 的无量纲权重直接当人民币。</p>
+<div class="note-warn"><b>两个分母都不能丢。</b>\(C_{cost}/W\) 是每个被接受工作的价格；单看价格低，可能只是因为任务失败得更早。报告中的多模型成本采用当时 API list price、DeepSeek 峰值费率且无 MPlan 折扣，不是永久报价。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=7" target="_blank" rel="noopener">英文原文 §2.2、式 (3)–(4) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-6">6 式 (5)：重复上下文账单的二次项从哪里来（原文 §2.2、图 4）</h3>
+<div class="note-ask"><b>为什么会话越长，成本不是只随轮数线性增长？</b>因为每一轮不只看本轮输入，还会把之前的历史再读一遍。固定前缀被重复计费，历史增量则被后续所有轮次继续携带。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-04-context-bill.png" alt="原文图 4：无约束时历史随请求增长，优化后分别限制前缀、工具声明、历史和请求数" width="1060" height="420" loading="lazy"></div><figcaption><b>原文图 4。怎么看：</b>灰色 \(S\) 是系统提示，蓝色 \(D_j\) 是工具声明，橙色 \(H_j\) 是累积历史，绿色 \(u_j\) 是当前输入。左图橙色面积随轮数扩大；右图用窗口冻结保留缓存、Tool Search 减 \(D_j\)、PTC 和压缩减 \(N\) 与 \(g\)。这是示意图，柱高不是实验测量。<span class="src">原报告 PDF p.8，图 4</span></figcaption></figure>
+<div class="formula">$$
+L_j=S+D_j+H_j+u_j,\qquad H_j\approx(j-1)g,
+$$
+$$
+\sum_{j=1}^{N}L_j
+\approx N(S+\bar D+\bar u)+g\sum_{j=1}^{N}(j-1)
+=N(S+\bar D+\bar u)+g\frac{N(N-1)}2.
+\tag{5}$$</div>
+<p>跳步只在最后的等差数列求和：首轮没有历史，第二轮带一份 \(g\)，第 \(N\) 轮带 \(N-1\) 份；平均历史为 \(g(N-1)/2\)，乘 \(N\) 即得二次项。这里 \(\bar D=N^{-1}\sum_jD_j\)，\(\bar u\) 同理，并不要求每轮输入完全相同。</p>
+<p><b>本站推算：</b>令 \(S=400,D=200,u=50,g=100,N=4\)。总输入约 \(4(400+200+50)+100\times4\times3/2=3200\) token。其中静态前缀重复 \(4(400+200)=2400\)，历史二次项 600。若 Tool Search 让 \(D\) 降到 50，其他不变，总量为 \(2600\)；若还把 \(N\) 从 4 降到 3，则变为 \(3(400+50+50)+100\times3=1800\)。两项优化作用在不同因子上，所以不能简单说“缓存开启后其他优化无效”。</p>
+<p>图 4 的映射是：Tool Search 缩小 \(D_j\)；PTC 和动作批处理降低 \(N\)，并通过不把中间结果写回历史降低 \(g\)；compaction 和紧凑感知限制历史增长；窗口冻结让原本可复用的前缀保持 byte-identical，从而增大式 (3) 中的 \(\kappa_j\)。</p>
+<div class="note-warn"><b>“二次增长”有明确的近似条件。</b>它来自每轮增加近似相同的 \(g\)，并不保证所有 Agent 轨迹都是精确二次曲线。一旦压缩、检索或工具批量执行改变了增长模式，就要重新测量，而不是拿着 \(N^2\) 继续外推。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=7" target="_blank" rel="noopener">英文原文 §2.2、式 (5) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-7">7 式 (6)–(7)：人类效率为什么拆成“在任务上的比例 × 在任务上的回报”（原文 §2.2）</h3>
+<div class="note-ask"><b>少弹几个窗口就一定节省人的时间吗？</b>不一定。协调器可能减少切换，却写很长的总结；也可能少问用户，却丢掉关键约束。作者因此把人读书写的时间与恢复上下文的成本分开。</div>
+<div class="formula">$$
+A=\sum_{i=1}^{|X|}(A_{read,i}+A_{write,i})+A_{recap},\quad
+\gamma=1-\frac{A_{recap}}A,\quad
+Y=\frac{W}{\sum_i(A_{read,i}+A_{write,i})},\quad
+E=\eta_{att}=\frac WA=\gamma Y.
+\tag{6}$$</div>
+<p>\(A_{read,i}\) 是阅读任务 \(i\) 结果与证据的分钟，\(A_{write,i}\) 是给它的指令、回答、纠正和批准分钟，\(A_{recap}\) 是轮询、找任务、切换后恢复上下文等不归某一任务的分钟。被动等待不计入 \(A\)，因为人可以做别的事；这也意味着该指标不衡量端到端延迟。</p>
+<p><b>一行补全恒等式：</b>令 \(A_{task}=\sum_i(A_{read,i}+A_{write,i})\)，则 \(A_{recap}=A-A_{task}\)，所以</p>
+<div class="formula">$$\gamma Y=\frac{A-A_{recap}}A\cdot\frac W{A_{task}}=\frac{A_{task}}A\cdot\frac W{A_{task}}=\frac WA=E.$$</div>
+<p><b>本站推算：</b>10 个通过任务，在任务上读写共 80 分钟，切换共 20 分钟，则 \(A=100,\gamma=0.8,Y=10/80=0.125,E=0.1\) 任务/分钟。若协调后读写为 45、切换为 5，则 \(A=50,\gamma=0.9,Y=10/45,E=0.2\)，效率翻倍。只看 \(\gamma\) 从 .8 到 .9 会低估这里的回报提升。</p>
+<p>协调 harness \(h_1\) 相对单会话 \(h_0\) 的注意力增益可以分解为“放大”和“保留”：</p>
+<div class="formula">$$
+G_{att}(h_1\mid h_0;m)=\frac{E_1}{E_0}
+=\underbrace{\frac{\gamma_1}{\gamma_0}}_{\text{切换吸收 / 放大}}
+\underbrace{\frac{Y_1}{Y_0}}_{\text{任务回报保留}}
+\le \frac1{\gamma_0}\frac{Y_1}{Y_0}.
+\tag{7}$$</div>
+<p>因为 \(\gamma_1\le1\)，所以当 \(Y\) 不变时，提升上限是 \(1/\gamma_0\)，这与 Amdahl 定律“只能消除可消除部分”的逻辑相同。报告要求把 \(E,\gamma,Y\) 和质量一起读，避免“少问问题但答错目标”被误算成胜利。</p>
+<div class="note-warn"><b>跨任务转发要拆账。</b>从源任务找出、阅读、复制内容属于 \(A_{recap}\)；向目标任务写清这段内容属于目标任务的 \(A_{write}\)。同一段文字可能服务两个认知动作，但不能重复计成一次任务内阅读。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=8" target="_blank" rel="noopener">英文原文 §2.2、式 (6)–(7) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-8">8 式 (8)：复用能力什么时候才真正回本（原文 §2.2、图 5）</h3>
+<div class="note-ask"><b>为什么“安装更多技能”不必然提高团队效率？</b>因为建设、维护和使用次数要放在同一本账里。一个强但从不被发现的工具没有复用收益，一个常驻大段说明的工具还会向无关请求收税。</div>
+<div class="note-pre"><b>先把单位统一。</b><p>对能力 \(c\)，\(B_c\) 是建设成本，\(M_c\) 是累计维护成本，\(\Delta_{c,i}\) 是第 \(i\) 次复用相对“没有这个能力”的节省，\(n_c\) 是复用次数，\(\bar\Delta_c=n_c^{-1}\sum_i\Delta_{c,i}\)。这些量必须全部用 weighted tokens 或全部用注意力分钟，不能把两者相加。</p></div>
+<div class="formula">$$
+\Lambda_c=\frac{\sum_{i=1}^{n_c}\Delta_{c,i}}{B_c+M_c},\qquad
+\bar c(n)=c_0-\bar\Delta_c+\frac{B_c+M_c}{n},\qquad
+n_c^*=\frac{B_c+M_c}{\bar\Delta_c}.
+\tag{8}$$</div>
+<p>\(\Lambda_c\) 是“累计节省 / 建设与维护”的无量纲回报。摊销公式从总量恒等式直接得到：无能力时 \(n\) 个任务成本 \(nc_0\)；有能力时成本为 \(n(c_0-\bar\Delta_c)+B_c+M_c\)，再除以 \(n\) 即得 \(\bar c(n)\)。令它与 \(c_0\) 相等，消去 \(c_0\) 后就有 \(-\bar\Delta_c+(B_c+M_c)/n=0\)，得到盈亏平衡点 \(n_c^*\)。</p>
+<p><b>本站推算：</b>若 \(c_0=1000\)、\(B_c=2000\)、\(M_c=500\)、每次复用节省 \(\bar\Delta_c=100\) 个同单位 token，则 \(n_c^*=2500/100=25\)。第 25 次复用时平均每任务仍为 \(1000-100+2500/25=1000\)，此后才净省；100 次后平均每任务为 925，累计回报 \(\Lambda=100\times100/2500=4\)。</p>
+<p>只有固定建设/维护成本时，渐近成本才趋近 \(c_0-\bar\Delta_c\)。若 \(B_c+M_c>0\) 且 \(\bar\Delta_c>0\)，有限回本点才有意义；如果每次根本不省，公式里的除法就暴露了“永远回不了本”，而不是给出某个很大的可投资次数。</p>
+<div class="note-warn"><b>这一版 \(M_c\) 尚未展开持续持有税。</b>当能力在每个请求中都留下说明或工具 schema，成本会随总请求量继续增长，渐近线会进一步改变。式 (15)–(17) 将补上这个项；不要用式 (8) 的有限回本点掩盖“每用一次还一直被无关请求收费”的情况。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=8" target="_blank" rel="noopener">英文原文 §2.2、式 (8) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-9">9 式 (9)–(11)：三层不是口号，而是同一条成本传递链（原文 §2.3）</h3>
+<div class="note-ask"><b>机器少花 token，怎样才可能变成人的自由时间？</b>需要中间量：人在每个任务上实际花多久，以及这段时间里 Agent 能持续推进多少 token。反过来，盲目多烧 token 并不等于效率提高。</div>
+<p>定义 \(A_{task}=\sum_i(A_{read,i}+A_{write,i})\) 为在任务上的人类分钟，\(\rho_{task}=\tau/A_{task}\) 为每个 on-task 人分钟所维持的加权 Agent token。将 \(W/A\) 乘以再除以 \(\tau\) 和 \(A_{task}\)，就得到：</p>
+<div class="formula">$$
+E=\frac W\tau\times\frac\tau A
+=\frac W\tau\times\frac\tau{A_{task}}\times\frac{A_{task}}A
+=\gamma\,\eta_{tok}\,\rho_{task},\qquad
+G_{att}=\frac{\gamma_1}{\gamma_0}\times G_{tok}\times\frac{\rho_{task,1}}{\rho_{task,0}}.
+\tag{9}$$</div>
+<p>三项分别是“在任务上的时间比例”“每个 weighted token 的被接受工作”“每个人分钟所维持的 token 量”。若多烧 token 而 \(W\) 不变，\(\eta_{tok}\) 会按反比下降；即使 \(\rho\) 上升，也不能自动推出 \(E\) 上升。更干净上下文的价值在于减少纠正与切换，而不是为 token 数字本身服务。</p>
+<p>把人的主动操作再近似展开：</p>
+<div class="formula">$$
+\sum_iA_{write,i}\approx n_{int}\bar w,\qquad A_{recap}\approx n_{sw}\bar r.
+\tag{10}$$</div>
+<p>\(n_{int}\) 是干预次数，\(\bar w\) 是每次写的平均分钟；\(n_{sw}\) 是返回会话的切换次数，\(\bar r\) 是每次恢复上下文的平均分钟。这个近似把架构目标变成了可数事件：合并报告减少 \(n_{sw}\)，交付前核对与保留约束减少 \(n_{int}\)。</p>
+<p>若节省出的注意力用于建设能力，任务流 \(P\) 的总注意力分母就是“基线 − 建设维护 + 后续节省”。用式 (8) 的 \(\sum_i\Delta_{c,i}=\Lambda_c(B_c+M_c)\) 代入：</p>
+<div class="formula">$$
+A_P=A_{0P}-\sum_c(B_c+M_c)+\sum_c\Lambda_c(B_c+M_c)
+=A_{0P}-\sum_c(\Lambda_c-1)(B_c+M_c),
+$$
+$$
+E_P=\frac{W_P}{A_{0P}-\sum_c(\Lambda_c-1)(B_c+M_c)}.
+\tag{11}$$</div>
+<p>当 \(\Lambda_c>1\) 时，该能力让分母减小；当 \(\Lambda_c<1\) 时，建设维护超过节省，分母反而增大。这里的正负号不是装饰：<b>未被使用的能力是负杠杆</b>。而且这本 \(E_P\) 账若用分钟，所有 \(B,M,\Delta\) 都必须是分钟；不能先把 token 节省塞进分钟分母。</p>
+<div class="note-warn"><b>每条传递箭头仍受质量门约束。</b>减少验证可能让 \(\tau\) 下降，却增加人的返工；增加验证会多花 token，但只有质量或返工改善足以抵消时才值得。模型不会替我们决定这些替代解释，必须靠配对测量。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=9" target="_blank" rel="noopener">英文原文 §2.3、式 (9)–(11) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-10">10 式 (12)–(13)：删掉难任务为什么会让“效率”虚高（原文 §2.4）</h3>
+<div class="note-ask"><b>能不能通过早停困难任务，让成本/接受工作比变漂亮？</b>数学上确实可能，所以需要预先固定质量容忍度，并用配对区间检查，而不是看到结果好再挑一个margin。</div>
+<p>令被放弃任务集合 \(F\) 的工作量和成本为 \(W_F,C_F>0\)，全集 \(W,C>0\)，且剩余成本 \(C-C_F>0\)。从</p>
+<div class="formula">$$\frac{W-W_F}{C-C_F}>\frac WC$$</div>
+<p>出发，因分母为正，可交叉相乘得 \((W-W_F)C>W(C-C_F)\)，展开为 \(WC-W_FC>WC-WC_F\)。消去 \(WC\)，得 \(-W_FC>-WC_F\)，两边除以 \(-CC_F\) 会翻转不等号，于是：</p>
+<div class="formula">$$
+\frac{W-W_F}{C-C_F}>\frac WC
+\iff \frac{W_F}{C_F}<\frac WC.
+\tag{12}$$</div>
+<p>也就是说，被删任务的效率低于全集平均时，删除它们就会抬高整体效率。这不需要任何模型改进。<b>本站推算：</b>若集合原本为 \(W=9,C=20\)，删去 \(W_F=1,C_F=10\)，比值会从 .45 升到 \(8/10=.8\)。推导还要求 \(C_F>0\) 且剩余成本 \(C-C_F>0\)，不能构造零成本分母；正式报告必须保留失败成本。</p>
+<p>正式优化问题因此写成：</p>
+<div class="formula">$$
+\max_h\ \eta_k(m,h)\qquad
+\text{s.t.}\quad Q(m,h)\ge Q(m,h_0)-\varepsilon.
+\tag{13}$$</div>
+<p>默认 \(\varepsilon=0.05\)，即 100 分制下降 5 分或通过率的 5 个百分点。实际判断使用同一任务配对后的质量差 \(\Delta Q=Q(m,h)-Q(m,h_0)\) 的 95% task-bootstrap 区间 \([\ell,u]\)，单侧 \(\alpha=.025\)：<b>只有下界 \(\ell>-\varepsilon\)，才算通过非劣质量门</b>；如果 \(\ell>0\)，则质量优势也获得区间支持。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="质量门判定"><table><caption>报告表 2 的逻辑：质量与目标资源必须一起判</caption><thead><tr><th scope="col">区间与成本情况</th><th scope="col">可以怎样说</th></tr></thead><tbody>
+<tr><td>\(\ell>0\) 且资源不增加，或 \(-\varepsilon<\ell\le0\) 且资源下降</td><td>在已预注册 margin 的前提下，可判为有效优化</td></tr>
+<tr><td>质量更好但资源也更高</td><td>质量—成本权衡，分开报告</td></tr>
+<tr><td>\(u\le-\varepsilon\)，即使资源下降</td><td>成本—质量权衡，不是有效优化</td></tr>
+<tr><td>区间跨过 \(-\varepsilon\)，或未预注册 margin 且 \(\ell\le0\)</td><td>门不确定或只做描述；增加样本，不能宣称通过</td></tr>
+<tr><td>质量未显著更好且资源不降</td><td>不是优化，或者是回退</td></tr>
+</tbody></table></div>
+<div class="note-warn"><b>区间跨零不是“证明相同”，点估计在 ±5 分内也不是“自动通过”。</b>报告只有 Tool Search 套件和 79-task release gate 预注册了 margin。PTC、BEAM、八 harness、注意力与 111-task 模型配对都没有同等的正式非劣判定，后文会逐处标出。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=10" target="_blank" rel="noopener">英文原文 §2.4、式 (12)–(13) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-11">11 Tool Search：46k token 的工具声明怎样变成按需检索（原文 §3.2）</h3>
+<div class="note-ask"><b>工具调用慢，问题一定在模型不会用工具吗？</b>也可能只是 162 个工具的 JSON Schema 每次都塞在输入里。此时最直接的杠杆是式 (5) 的 \(D_j\)，而不是训练模型。</div>
+<p>报告连接 32 个 MCP server、162 个工具时，估计每请求的工具定义为 <b>46,168 token</b>。全部内联时，schema 约占输入的 60%；即使按 \(\alpha_c=.2\) 计价，仍约占加权成本的 40%。MiniMax Code 保留高频文件、搜索与 shell 工具，把可延迟的扩展工具集中起来：工具数超过 64，或估计 schema 大小超过阈值时，整组延期；模型用 <code>tool_search</code> 查定义，再通过 <code>mcp_invoke</code> 执行。</p>
+<p><b>不是向量模型，而是可读的 BM25。</b>公开实现为名字、描述与参数建词项索引。对查询词项 \(t\)，文档 \(d\) 中的词频 \(f_{t,d}\)，文档长度 \(|d|\)，平均长度 \(\overline{dl}\)，工具总数 \(N\) 和包含该词的工具数 \(n_t\)，核心得分为：</p>
+<div class="formula">$$
+\operatorname{IDF}(t)=\ln\left(1+\frac{N-n_t+0.5}{n_t+0.5}\right),\qquad
+\operatorname{BM25}(q,d)=\sum_{t\in q}\operatorname{IDF}(t)\frac{f_{t,d}(k_1+1)}{f_{t,d}+k_1(1-b+b|d|/\overline{dl})},
+$$</div>
+<p>代码固定 \(k_1=1.5,b=.75\)。词频增大时，分式趋近 \((k_1+1)/k_1\)，因此不会无限线性奖励重复；长文档分母更大，避免“写得长”天然占优。源码还对完整名字匹配加 100 分，对名字词项按 IDF 加权，并支持 server namespace 和正则的硬过滤。<a class="src" href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/search-index.ts#L141-L212" target="_blank" rel="noopener"><code>search-index.ts:141–212</code></a></p>
+<p><b>本站推算一个 BM25 分项：</b>取 \(N=162,n_t=2\)，得 IDF \(=\ln(65.2)\approx4.177\)。若 \(f=1,|d|=100,\overline{dl}=80\)，分母为 \(1+1.5(.25+.75\times100/80)=2.78125\)，该项贡献约 \(4.177\times2.5/2.78125=3.755\)。实际总分还要遍历去重后的查询词，并按名字规则加分。</p>
+<div class="note-pre"><b>为什么还需要一个不超过 2,000 token 的目录？</b><p>离线检索中，中文关键词查英文 schema 的 Recall@5 只有 0.111，而精确名字 24/24 命中。目录按 server 给出完整列表或一行工具数量，避免“只看到部分工具就以为别的工具不存在”。目录是召回与导航补偿，不是 BM25 的证明。</p></div>
+<h4>源码精读：从工具数组到可发送的计划</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Tool Search plan 源码"><table><caption><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/plan.ts#L40-L243" target="_blank" rel="noopener"><code>mcp-disclosure/plan.ts</code></a> 的连续逻辑</caption><thead><tr><th scope="col">行 / 语句</th><th scope="col">它具体做什么</th><th scope="col">对账单的下游影响</th></tr></thead><tbody>
+<tr><td>40、93–112</td><td>固定 <code>MAX_INLINE_CONFIGURED_TOOLS = 64</code>；先拒绝重复名字；再区分高频 default、显式 on-demand 与可延迟 configured 工具</td><td>数量上限与 token 上限同时存在，不能只看窗口大小</td></tr>
+<tr><td>50–61</td><td>把名字、描述、schema 序列化；ASCII 约 4 字符/token，非 ASCII 按 code point 计；surrogate pair 只算高半部分</td><td>避免中文定义被简单 <code>length / 4</code> 低估约四倍；这是预算估计，不是真实 tokenizer</td></tr>
+<tr><td>113–128</td><td>普通 direct-call turn 使用固定预算与窗口比例的较小者；未知窗口不会误把所有工具延期</td><td>对应 \(\min(27{,}500,.15\times window)\)；PTC 时不套固定 JSON budget</td></tr>
+<tr><td>138–163</td><td>检查 Tool Search 开关、模型 whitelist、上下文与窗口 fingerprint；已有窗口先尝试 continue，配置或模型改变才 reset</td><td>避免在会话中途悄悄换掉前缀</td></tr>
+<tr><td>165–197</td><td>计算候选数、估计 token，满足 <code>overCount || overTokens</code> 才自动延期；再生成 inline、deferred registry 和搜索索引</td><td>工具定义从每请求 \(D_j\) 转成按需查询结果</td></tr>
+<tr><td>204–213、216–243</td><td>构造窗口起始/延续结果和 availability notice；<code>freshPlan</code> 建立 deferred map 并复用索引</td><td>变化在消息尾部追加，不修改已冻结目录；模型仍能知道可用性</td></tr>
+</tbody></table></div>
+<h4>执行不是绕过权限的“后门”</h4>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/mcp-invoke.ts#L62-L183" target="_blank" rel="noopener"><code>mcp-invoke.ts</code></a> 要求 <code>tool_name</code> 与 Host 绑定的不透明 <code>tool_ref</code> 二选一，参数可用对象或保类型的 JSON 字符串。Host 先解析目标并校验原 schema；对 <code>tool_ref</code> 还用对象作键存入一次性授权快照，执行时取走即失效。普通名字的传输修复只处理字符串化标量、数组包装等可逆类型问题；修复后仍必须通过 schema。最终调用的是被解析出的 <code>target.impl.execute</code>，不是任意名字动态执行。</p>
+<div class="note-warn"><b>延期不是零成本。</b>模型要多发搜索请求，还要正确理解返回 schema。报告主套件首次有效调用从第 2.9 推迟到 3.9 请求，总请求数从 13.3 增至 16.8；节省来自后续每轮不再重读约 43k 工具 token，而不是搜索动作免费。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=11" target="_blank" rel="noopener">英文原文 §3.2 ↗</a> · <a href="#n-12">实验与冻结窗口见下一节</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-12">12 工具窗口与 Tool Search 证据：少读 43k，为什么请求反而更多（原文 §3.2、图 8–10）</h3>
+<div class="note-ask"><b>会话中新增一个 MCP 工具，为什么不能立刻改最前面的工具列表？</b>因为前缀缓存通常只在完全相同的字节前缀内复用；一个早期字节变了，其后的历史都可能重新按未缓存输入处理。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-08-prefix-window.png" alt="原文图 8：工具声明与延期目录在一个压缩窗口内冻结，变更通过末尾通知进入" width="1070" height="490" loading="lazy"></div><figcaption><b>原文图 8。怎么看：</b>上轮 system prompt、工具声明和目录逐字节保持不变；新增/删除工具只进入当前用户消息尾部的通知。下次 compaction 反正会重写历史，所以那时才重新规划工具。<span class="src">原报告 PDF p.12，图 8</span></figcaption></figure>
+<p>公开 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/window.ts" target="_blank" rel="noopener"><code>mcp-disclosure/window.ts</code></a> 把这一原则实现为状态：首个已回答请求冻结 inline/catalog；窗口内新增工具通过检索发现，移除工具明确返回 unavailable，inline 定义变化则重置窗口。也就是说，<b>“不变的是模型已经看到的旧定义”，不是假装外部工具永远没变</b>。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Tool Search 主套件结果"><table><caption>报告表 3 的主读数：M4、200 对主套件配对、555 对阈值套件配对</caption><thead><tr><th scope="col">比较</th><th scope="col">通过率变化（95% CI）</th><th scope="col">输入 token</th><th scope="col">请求数</th><th scope="col">成本估计（95% CI）</th></tr></thead><tbody>
+<tr><td>162 工具：全内联 → Tool Search</td><td>88.5% → 93.0%；+4.5 pt [−0.5,+10.5]，margin −5</td><td>1,016k → 545k</td><td>13.3 → 16.8</td><td>−43.8% [−64.3,−25.8]；\(G_{tok}=1.87\)</td></tr>
+<tr><td>无目录 → 有目录</td><td>92.0% → 93.0%；+1.0 pt [−3.5,+5.5]，margin −5</td><td>613k → 545k</td><td>18.0 → 16.8</td><td>−11.6% [−21.3,−2.5]；\(G_{tok}=1.14\)</td></tr>
+<tr><td>25k–44k 工具池：全内联 → 27.5k budget</td><td>84.7% → 87.4%；+2.7 pt [−1.1,+7.9]，margin −3</td><td>1,165k → 636k</td><td>16.5 → 15.1</td><td>−39.2% [−57.7,−23.0]；\(G_{tok}=1.70\)</td></tr>
+</tbody></table></div>
+<p>三组都通过其<b>预注册</b>非劣 margin，配对成本区间也排除零；但 uncached input 的个别差异不显著，因为大头是缓存前缀的重复读取。162 工具时输入比 \(545/1016=.536\)，即约少 46.4%；报告正文的 −43.8% 是加权成本点估计，不是同一个指标。</p>
+<p>窗口冻结在 54 对发生工具变化的会话上把 byte-identical prefix 从 0% 提到 100%，uncached input 降 95.9%。目录还让首次有效调用从 6.3 提前到 3.8，使总输入再降 11%。另一方面，搜索让主套件每会话错误调用从 .13 增至 .26，并在 30 个无需工具的会话中有 2 次无害搜索；这些过程成本应留在结论里。</p>
+<div class="note-warn"><b>不能把离线字符估计当线上账单。</b>工具数、46,168 与 27,500 都来自估计 token；真实模型的 tokenizer、provider 缓存粒度和价格可以改变收益。报告这里用 1M 窗口、直接工具调用、五次 epoch 与 M4 judge，详细 cohort 在附录 B.3。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=13" target="_blank" rel="noopener">英文原文图 9–10、表 3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-13">13 PTC 源码：模型不是连续点工具，而是在沙盒里写一段程序（原文 §3.3）</h3>
+<div class="note-ask"><b>把工具包装成 <code>tools.*</code> 为什么能减少 token？</b>因为循环、过滤和聚合在 worker 内完成，中间结果不逐次回到模型历史；模型只在编写程序与接收小结论之间发生模型请求，直接作用于式 (5) 的 \(N\) 与 \(g\)。</div>
+<div class="note-pre"><b>先区分两种“代码”。</b><p>普通工具调用是模型发出一个结构化调用、宿主执行一次、结果回到历史。PTC（Programmatic Tool Calling）让模型写 async JavaScript 函数体，<code>run_code</code> 在 QuickJS 中执行，<code>tools.read(...)</code> 等仍是真正经过 host 的工具调用。它不是让模型在本地任意运行 shell，也不是把 JSON Schema 改名为 TypeScript 就结束。</p></div>
+<p>可用下面这个<b>本站写的最小示例</b>理解状态流：输入是三个路径；循环内每次读取先在 host 校验和执行；<code>length</code> 被聚合成小对象；只有最后返回的三行摘要成为模型可见的程序结果。若直接逐文件问答，读取文本和中间讨论会进入后续历史。</p>
+<pre><code class="lang-js">const summaries = [];
+for (const path of paths) {
+  const r = await tools.read({ path });
+  if (!r.isError) summaries.push({ path, lines: r.data.totalLines });
+}
+return { summaries };</code></pre>
+<h4>① 每段程序拿到新的隔离 runtime</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="QuickJS 执行路径逐段阅读"><table><caption><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/agent-host/runner/ptc/quickjs-runtime.ts#L195-L412" target="_blank" rel="noopener"><code>quickjs-runtime.ts</code></a>：从构造到结果与销毁</caption><thead><tr><th scope="col">语句块</th><th scope="col">精读</th></tr></thead><tbody>
+<tr><td>195–224</td><td><code>createComputeClock</code> 保存累计计算毫秒与嵌套深度。只有最外层 <code>measure</code> 开关计时；模块 loader 嵌在作业泵内时不会重置时钟或把 guest 错报为 idle。</td></tr>
+<tr><td>236–260</td><td>每次调用 <code>newRuntime()</code> 与 <code>newContext()</code>；<code>pending</code> 保存真实 host 调用，<code>refusals</code> 单独保存未越过预算桥的拒绝，避免状态串到下一程序。</td></tr>
+<tr><td>287–292</td><td><code>setMemoryLimit(maxHeapBytes)</code> 限堆；interrupt handler 检查取消与 compute budget；有 <code>scriptRoots</code> 才安装受控模块加载器。</td></tr>
+<tr><td>296–343</td><td><code>__ptcCall</code> 把 guest 的名字和参数 JSON 转为 host 调用。名字不在本轮工具集就拒绝；每次调用分配递增 request id；<code>callTool</code> 返回后 settle 对应 Promise。</td></tr>
+<tr><td>304–335</td><td>超过 <code>maxToolCalls</code> 只拒绝新调用，不丢掉已有结果。拒绝经 host microtask 延后交付，避免 guest 的恶意 getter 在 host 回调栈上无界重入。</td></tr>
+<tr><td>354–380</td><td>安装工具 SDK 后立即取走并删除内部 decoder；执行 <code>wrapCode(input.code)</code>、解析 Promise、驱动作业队列，最后只读取编码后的返回 JSON 和未决请求 id。</td></tr>
+<tr><td>385–412</td><td>异常映射为取消、超时或 guest error；<code>finally</code> 停止并拒绝未完成调用、释放句柄、销毁 context/runtime。销毁失败可报告，但不能把已经生成的结果替换为“结果丢失”。</td></tr>
+</tbody></table></div>
+<h4>② 子调用重新绑定真实 parent，权限不是 guest 自己声明的</h4>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/ptc-tool-executor.ts#L77-L278" target="_blank" rel="noopener"><code>ptc-tool-executor.ts</code></a> 先用 parent tool-call id 在真实 assistant message 中定位 parent；找不到或本轮没启用 PTC 就拒绝。随后从当前 turn 重新查真实工具，构造只含这个 child tool 的 context，并传入宿主原 before/start/after hooks。核心 <code>executeToolCall(...)</code> 与 parent 共同维持权限、校验和生命周期。guest 不能借伪造 session id 得到另一会话的目录或工具。</p>
+<p>批级时钟用 assistant message 作 <code>WeakMap</code> 键。默认 wall clock 为 <b>120 秒</b>，最大 <b>3,600 秒</b>；后续 <code>run_code</code> 可以提高同一批的上限，却不重新从当前时刻计时，因而不能靠拆分程序无限续时。权限等待可以暂停批时钟，Bash 子任务仍受同一 deadline 约束。<a class="src" href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/tools/ptc.ts#L195-L233" target="_blank" rel="noopener"><code>tools/ptc.ts:195–233</code></a></p>
+<h4>③ TypeScript 是读给模型的接口，不是放松校验的理由</h4>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/agent-host/runner/ptc/tool-sdk.ts#L175-L223" target="_blank" rel="noopener"><code>tool-sdk.ts</code></a> 为每个真实工具生成 <code>Promise&lt;ToolResult&lt;...&gt;&gt;</code> 签名，给本地读、写、Bash、computer 等输出补类型声明，保留参数描述。返回类型明确含 <code>status</code>、<code>isError</code>、<code>output/data</code>、截断与错误字段，程序应先判断错误再使用数据。真正 admission 仍以原 JSON Schema 为准；25k–44k 的 JSON Schema 可压成约 13k–17k 的 TypeScript 声明，所以 PTC turn 的延期阈值按窗口比例而不是固定 JSON budget。</p>
+<div class="note-warn"><b>PTC 不自动合并一切。</b>用户交互、会话控制、技能加载、<code>tool_search</code> 和子 Agent 分派仍是 top-level；并行工具结果最终仍进入同一个串行事件队列。沙盒限制也不代替权限：每个真实工具仍照常审批，浏览器与外部提交还有自己的边界。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=13" target="_blank" rel="noopener">英文原文 §3.3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-14">14 PTC 的证据：请求少了，GDPval 却降了 1.7 分（原文 §3.3、图 11、表 4）</h3>
+<div class="note-ask"><b>既然 PTC 减少上下文重读，能否直接称它“同等质量下更高效”？</b>不能。两个套件的方向不同，且报告没有为这组比较预注册非劣 margin。</div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="PTC 主结果"><table><caption>报告表 4：M4 max effort，PTC off → on，三 run/task</caption><thead><tr><th scope="col">套件</th><th scope="col">分数（全 scheduled runs）</th><th scope="col">tokens/run（含 cache reads）</th><th scope="col">模型请求/run</th><th scope="col">能够得出的结论</th></tr></thead><tbody>
+<tr><td>内部 coding，150 任务</td><td>49.1 → 51.1；Δ +2.0 [−0.2,+4.7]</td><td>8.08M → 6.24M（−23%）</td><td>73.4 → 52.8（−28%）</td><td>资源下降、质量点估计上升，但 CI 跨零且无预注册 margin</td></tr>
+<tr><td>GDPval，63 任务</td><td>81.9 → 80.2；Δ −1.7 [−4.6,+0.7]</td><td>14.92M → 8.36M（−44%）</td><td>93.9 → 59.7（−36%）</td><td><b>成本—质量权衡，不是正式有效优化</b></td></tr>
+</tbody></table></div>
+<p>分数把执行失败记 0；资源只覆盖 usage-complete runs，coding 450/450、GDPval 为 189/188。GDPval 的超时或提前终止零分 run 为 4 对 2，占了大部分点差；事后剔除受影响配对后，184 个匹配 run 的差为 −0.7。但这个排除发生在看到结果之后，不能倒过来替代预注册质量门。</p>
+<p>机制例子显示成本从哪里来：25 条商品记录可以用 3 个程序请求、总计 14 请求，而不是 69 次单步收集、总计 93 请求。Zulip Mobile 的中位请求数从 134 降到 64，token 从 11.34M 降到 7.18M，6/6 隐藏测试通过，但 Agent 时间从 17.6 增到 19.5 分钟。这说明 <b>token 和请求下降不保证 wall-clock 也下降</b>，程序运行与 host 调用仍要时间。</p>
+<p>较早的 M3.1-Flash matched-build 轮次也有类似资源节省：coding token −13%、请求 −11%，GDPval token −35%、请求 −31%，分数 45.1→46.0 与 70.5→69.2。这些来自评估摘要，样本和使用口径见附录表 18；不能把历史轮次与 M4 表 4 拼成同一实验。</p>
+<div class="note-warn"><b>模式切换自身有一次缓存成本。</b>PTC 开关改变工具签名与前缀布局，所以要开启新的 compaction window，先付一次 cache miss，再利用后续批量与过滤获益。短任务、只有一两个工具调用的任务可能收不回这次成本。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=15" target="_blank" rel="noopener">英文原文表 4、图 11 ↗</a> · <a href="#n-29">附录历史口径见 §29</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-15">15 前缀友好的技能目录：冻结不是“永不更新”，而是明确重建窗口（原文 §3.4、附录 D.1）</h3>
+<div class="note-ask"><b>只装了一个插件，为什么可能让整段 150k 历史失去缓存？</b>因为插件把技能名与描述插入 system prompt 的前部，缓存匹配在第一个不同字节处停止。如何布局比“有没有打开 cache 开关”更重要。</div>
+<p>MiniMax Code 的不变量是：<b>会话中会变化的字段不能排在不变前缀之前</b>。工具目录与 <code>&lt;available_skills&gt;</code> 都在一个 compaction window 内冻结，中途变化通过累计用户通知下发。首轮、compaction、上下文预算或上游 prompt 变化时，才重新生成前缀。</p>
+<p>公开 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/skill-catalog-window/plan.ts#L131-L230" target="_blank" rel="noopener"><code>skill-catalog-window/plan.ts</code></a> 的逻辑可以按状态机读：</p>
+<ol>
+<li><code>skillSnapshot</code> 对当前技能做快照；<code>commit=false</code> 的只读调用走 <code>planReadOnly</code>，不能改变 session 状态。</li>
+<li>已有窗口且无重建理由时，<code>skillDeviation</code> 比较冻结目录与 live skills；<code>skillAvailability</code> 根据“模型已经被告诉什么”生成完整偏差，而 <code>render</code> 仍用旧目录。</li>
+<li><code>commitSkillCatalogTurn</code> 记录本轮 view 和通知；rewind 后 told state 不再可信，下一次重新发完整 deviation，避免模型以为已删除技能仍可用。</li>
+<li>只有需要新窗口时才读使用频率并生成新 render；因此反复 turn 不会仅因时间或使用统计变化而重写前缀。</li>
+</ol>
+<p>技能过多时，两个核心指南保留完整描述，其他启用技能至少保留名字；完整描述按 30 天半衰期的使用分数分配 \(\min(2\%\times window,5000)\) token 预算，描述本身最长 1,024 字符。报告在 61 个真实技能（17 built-in、44 user）上重放请求组装：不冻结时，增删或改描述会在第 863–4,531 token 附近首次分歧；冻结后 system prompt 在每种场景逐字节一致，新通知只需 140–296 token。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="技能目录冻结重放"><table><caption>报告表 5：61 技能、512k 窗口、stub provider，估计 token</caption><thead><tr><th scope="col">两轮之间的变化</th><th scope="col">不冻结：首个不同 token</th><th scope="col">不冻结：其后 prompt</th><th scope="col">冻结后通知</th></tr></thead><tbody>
+<tr><td>增加一技能</td><td>1,068</td><td>5,737</td><td>142</td></tr>
+<tr><td>移除一技能</td><td>4,352</td><td>2,404</td><td>140</td></tr>
+<tr><td>编辑一项描述</td><td>4,531</td><td>2,257</td><td>296</td></tr>
+<tr><td>安装含五技能的插件</td><td>863</td><td>5,934</td><td>245</td></tr>
+</tbody></table></div>
+<p>当技能数从 25 增到 2,000，128k 窗口的目录从 3.1k 增到 9.6k，1M 窗口从 3.3k 增到 12.6k。新增技能的边际成本因而主要是名字，而非每次常驻一大段文档。</p>
+<div class="note-warn"><b>这里有两种估计器，不应静默混用。</b>工具计划的公开代码对 CJK 采用非 ASCII 按字计的估计；附录 B.4 的技能 replay 说明使用四个 ASCII 字符/token。后者在合成规模测试里是一个明确简化，不能把它当所有中文 prompt 的精确 tokenizer。冻结解决的是“字节稳定”，不是“模型永远掌握最新状态”。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=15" target="_blank" rel="noopener">英文原文 §3.4、表 5 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-16">16 压缩与记忆：不是“总结一下”，而是生成、验证、测量、替换（原文 §3.5）</h3>
+<div class="note-ask"><b>长会话超过窗口时，怎样既减小 \(H_j\)，又不丢掉用户纠正和验收条件？</b>答案不是只把摘要塞进历史，而是把约束放进外部工作状态，把可搜索的旧记录留在外面，并测量替换后的真实请求。</div>
+<div class="note-pre"><b>先分清三种记忆。</b><p>压缩摘要是对已覆盖 turns 的短时重组；外部 ledger 保存活跃约束、纠正、开放问题及失效/替代关系；长期记忆在 idle/archive 时抽取跨会话笔记。三者成本不同，且“旧内容不在 prompt”不等于“内容被永久删除”。</p></div>
+<p>报告为协调器保留输出空间：\(L_{max}=window-\min(max\ output,window/4)\)。软线为 \(L_{soft}=.6L_{max}\)，越过后在后台总结已覆盖 turns；hand-off header 上限为 \(\min(.2L_{soft},25k)\)，下一轮替换前缀，而不是重写约束 ledger。硬线约为 \(.95L_{max}\)。早压缩让每段更短，但会增加压缩次数，因此不能只报主请求账。</p>
+<p>公开通用实现 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/compaction/algorithm/compact-context.ts#L120-L177" target="_blank" rel="noopener"><code>compactContext</code></a> 给出了更具体的顺序：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="compactContext 源码"><table><caption><code>compactContext</code> 的输入、状态和失败边界</caption><thead><tr><th scope="col">顺序</th><th scope="col">源码行为</th><th scope="col">为什么不能省</th></tr></thead><tbody>
+<tr><td>输入与候选</td><td>先校验 history、限制、计时与 checkpoint session，settle 工具轮次，再从多个 history-reduction 候选中找能放入请求的输入</td><td>原始 history 过大时，连“让模型总结它”都可能先超窗</td></tr>
+<tr><td>生成与验证</td><td><code>generateCheckpoint</code> 产生摘要；<code>validateCheckpointGeneration</code> 检查结构与输出上限；provider 错误有边界重试</td><td>LLM 输出不是可信数据库事务， malformed checkpoint 不能直接替换历史</td></tr>
+<tr><td>补充外部状态</td><td>收集 subagent 与 earlier files，必要时把图片写文件后引用，构造 checkpoint message 与 reminder</td><td>让摘要保留任务进度，又不把全部旧媒体重新塞回 prompt</td></tr>
+<tr><td>配对测量</td><td><code>measurePair</code> 同时测 before/after；若附 subagent 后过大，移除这部分再测</td><td>知道实际省下多少，而不是用摘要长度猜</td></tr>
+<tr><td>最终 admission</td><td>最终请求仍不满足限制时抛 <code>POST_ADMISSION_FAILED</code>；通过后才返回 replacement、summary、测量和 usage</td><td>“调用过总结模型”不等于“下一轮一定能运行”</td></tr>
+</tbody></table></div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-13-compaction.png" alt="原文图 13：适配 BEAM 子集上，异步压缩与按需检索在不同阈值下的主请求成本和平均分" width="1070" height="620" loading="lazy"></div><figcaption><b>原文图 13。怎么看：</b>横轴是相对默认压缩的主请求成本，纵轴是平均分和 95% CI。橙色 0.6–0.8 \(L_{max}\) 的点成本更低、分数约 .65–.66；蓝色默认点成本 1.00、分数 .47。它衡量的是 8 个会话、144 个问题的适配子集，不是公开 BEAM leaderboard。<span class="src">原报告 PDF p.19，图 13</span></figcaption></figure>
+<p>表 6 的默认单会话为 1.00× 主请求成本、.47 分；协调器同阈值 + retrieval 为 1.03×、.62；0.6 + retrieval 为 .74×、.65。相对同协调器的 1.03× 到 .74× 是约 −28%，相对默认是 −26%，两个比较基准不能混。关闭 retrieval 时，0.6 轨迹的分数回到 .47，说明收益依赖“压缩后还能找回来”，不是仅把文本删短。</p>
+<p>后台 compactor 不在上述主请求成本里。降低阈值使每会话压缩从 4.25 增至 7.9 次，但每段更短；报告合并 replay 与 compactor 后约 <b>.77×</b>。0.6 配置的 compactor 支出估计约占主请求的 11%–12%，idle memory extraction 仍未包括。</p>
+<div class="note-warn"><b>证据边界比“成本降 26%”更重要。</b>这里使用 M3.1-Flash、脚本化 assistant replay 与 3 个会话的 shadow-billed 主请求成本；retrieval off 是在 post-replay probing 时切换，和 retrieval on 共用轨迹。它是机制诊断，不是独立人类长会话试验。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=17" target="_blank" rel="noopener">英文原文 §3.5、图 13 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-17">17 浏览器与桌面的紧凑感知：不是把 DOM 全扔给模型（原文 §3.6）</h3>
+<div class="note-ask"><b>为什么把原来的单步 browser 工具塞进 PTC 循环，并没有自动省下请求？</b>因为旧快照里的元素引用会在导航后失效， prose receipt 也不能循环处理。浏览器需要自己的“当前页面定位 + 读取 + 动作 + 回读”程序接口。</div>
+<p>报告的解决方案是两层：PTC 开启时，浏览器 <code>run_script</code> 暴露 Playwright 风格的 role、label、text 与 CSS locator；每次动作都在 live page 上定位并内建等待。程序把多次观察和操作留在 worker，最终返回一个小 JSON。与之并行，必须进入历史的观察改为每元素一行的紧凑形式。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-15-browser-program.png" alt="原文图 15：在一个模型 turn 中用浏览器程序 fork 四个 GitLab 仓库" width="1040" height="330" loading="lazy"></div><figcaption><b>原文图 15。怎么看：</b>同一个 <code>for</code> 循环完成四次导航、命名空间选择、读取 slug、点击与等待。中间表单页不进入历史，只有四个 <code>{project, slug, url}</code> 结果返回。它对应图 14(a) 请求序列里带方框的绿色程序格，不是无循环工具调用的简单改名。<span class="src">原报告 PDF p.20，图 15</span></figcaption></figure>
+<h4>源码逐段：模型声明 → 当前页面 → 小结果</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="浏览器程序源码"><table><caption>固定 commit 中的浏览器程序调用链</caption><thead><tr><th scope="col">源码</th><th scope="col">逐段语义与状态</th><th scope="col">对 \(N,g\) 的作用</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/desktop/local-browser-program.ts#L19-L88" target="_blank" rel="noopener"><code>local-browser-program.ts:19–88</code></a></td><td>定义默认 120 秒、最大 600 秒、最多 500 次 page operations；<code>BROWSER_PROGRAM_API</code> 声明 page、tab、locator、wait、readAll、状态与错误</td><td>一个程序可承担一个子目标；读取和操作次数有明确上界</td></tr>
+<tr><td>同文件 141–203</td><td><code>browserProgramInputSchema</code> 只保留 <code>code/timeout</code> 等合法字段；<code>readBrowserProgramInput</code> 拒绝空代码、旧 <code>path</code> 和非法时限</td><td>在执行前固定输入契约，避免把任意文件路径当脚本入口</td></tr>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/program/locator-resolver.ts#L39-L94" target="_blank" rel="noopener"><code>locator-resolver.ts:39–94</code></a></td><td><code>callProgramPage</code> 将请求序列化为当前页面的 <code>Runtime.evaluate</code>；语义 locator 以查询计划执行，旧 ref 则先经 <code>resolveBrowserSnapshotElement</code> 找 backend node</td><td>导航后重新按 role/text/label 定位，不再靠旧 ref 反复失败和重读整页</td></tr>
+<tr><td>同文件 96–198</td><td>跨 frame 的坐标先转到主 viewport，再检查出屏与遮挡；不满足条件的 pointer 点击被拒绝</td><td>“少请求”不能以盲点被覆盖按钮为代价</td></tr>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/browser-semantic-serializer.ts#L82-L160" target="_blank" rel="noopener"><code>browser-semantic-serializer.ts:82–160</code></a></td><td>默认最多 200 节点、12,000 bytes；按 actionable 子树优先排序，超过节点或字节预算就标 <code>truncated</code>；过深时平铺但保留 ref</td><td>限制每次写入 \(H_j\) 的大小；完整记录仍在 Browser Core 供后续定向查询</td></tr>
+</tbody></table></div>
+<p><code>local-browser-compact-inspect.ts</code> 进一步把元素写成 <code>ref + role + name + 必要状态 + href</code>。保留 href 让模型可直接导航，避免为了点击一个链接又退回截图和坐标；被截断的页面会报告剩余数量，而不是假装已经穷尽。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-16-compact-perception.png" alt="原文图 16：完整与紧凑浏览器元素输出对比，以及桌面点击后的语义差异" width="1060" height="550" loading="lazy"></div><figcaption><b>原文图 16。怎么看：</b>(a) 同一行从 7,035 字符缩到 925，保留可操作信息，但当前下拉选项要另查一次；(b) 点击后直接返回新增、删除、修改的元素，让下一步填表不必再读整窗。这是信息选择，不是“无损压缩”。<span class="src">原报告 PDF p.21，图 16</span></figcaption></figure>
+<p>Computer Use 没有网页 DOM 可用，因此 <code>computer_batch</code> 把 GUI 动作与等待放进一次请求，在首个失败处停下并保留进度；对已经读过的窗口，再比较前后 accessibility snapshots，给出 keyed semantic diff。<code>computer_zoom</code> 只裁目标区域，并维护缩放图坐标回原窗口坐标的映射。</p>
+<div class="note-warn"><b>worker 是故障隔离，不是完整安全证明。</b><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/browser-script-worker.ts#L6-L13" target="_blank" rel="noopener"><code>browser-script-worker.ts</code></a> 的注释明确说，worker 用于终止失控脚本，<b>不是 security boundary</b>，脚本信任级别与 Agent shell 工具相同。网页内容仍是不可信输入；登录、支付、提交、发布与删除仍需走用户权限和确认边界。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=17" target="_blank" rel="noopener">英文原文 §3.6 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-18">18 感知实验：均分提高，严格满分 run 却可能减少（原文 §3.6、图 14、17）</h3>
+<div class="note-ask"><b>怎样知道节省来自“请求更少”还是“每次输入更短”？</b>作者把两个比率画在对数坐标上，并用冻结 build 消融拆开程序、批处理和观察格式。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-14-perception-traces.png" alt="原文图 14：浏览器 fork 和桌面 Overleaf 任务在优化前后的请求轨迹" width="1070" height="600" loading="lazy"></div><figcaption><b>原文图 14。怎么看：</b>每格是一次模型请求；蓝色是观察、橙色是单动作、绿色是程序/批处理、灰色是其他。fork 示例从 132 请求、15.9M token 变 26、1.43M；桌面示例从 439、129.7M 变 79、16.9M。两边都通过，但这是两条代表轨迹，不是均值或分布。<span class="src">原报告 PDF p.19，图 14</span></figcaption></figure>
+<div class="table-wrap" tabindex="0" role="region" aria-label="浏览器和桌面主结果"><table><caption>报告表 7：M4 上的端到端结果</caption><thead><tr><th scope="col">套件与对照</th><th scope="col">分数</th><th scope="col">tokens/run</th><th scope="col">requests/run</th><th scope="col">每个成功的 token</th></tr></thead><tbody>
+<tr><td>WebArena hard 210，programs off → on</td><td>81.0 → 82.9（170 → 174 passed）</td><td>1.974M → 1.192M（−40%）</td><td>31.8 → 17.5（−45%）</td><td>2.44M → 1.44M（−41%）</td></tr>
+<tr><td>OSWorld 2.1，108×2，原接口 → 优化接口</td><td>62.8 → 69.2（全 216 runs，失败记 0）</td><td>64.56M → 31.45M（−51%）</td><td>299.1 → 165.0（−45%）</td><td>201.75M → 101.92M（−49%）</td></tr>
+</tbody></table></div>
+<p><b>关键反例：</b>OSWorld 的严格满分 run 数在资源完整配对中是 <b>56 → 54</b>，平均分却上升。这说明部分给分的提升可以掩盖严格完成数的下降。资源均值只覆盖两臂都有完整 usage 的 175 对、93 个任务，不是 108 个任务全量；报告分数与资源分母不同，必须保留。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-17-request-token-ratio.png" alt="原文图 17：横轴每 run 请求比，纵轴每请求 token 比，虚线为相同总 token" width="1070" height="540" loading="lazy"></div><figcaption><b>原文图 17。怎么看：</b>横轴是 \(N_{new}/N_{ref}\)，纵轴是平均每请求 token 比，均为对数刻度；两轴相乘近似总 token 比。紧凑观察几乎只向下方移动，程序/批处理主要向左移动；点旁括号为总 token 比。<span class="src">原报告 PDF p.22，图 17</span></figcaption></figure>
+<p>冻结 build 的 WA60 \(2\times2\) 因子实验中，Full/Long → Compact/Long 把 raw tokens 降到 .730×，请求为 1.010×，两组都通过 98/120。Compact/Short 更进一步到 .597×、100/120，说明说明文字也有成本。桌面 24-task 消融中，去掉 batch 的请求与 raw token 分别膨胀到 1.513×、1.546×；去掉动作后语义差异则变为 1.116×、1.158×。两条杠杆可以叠加，但不是无限独立。</p>
+<p>跨家族证据同样不是只报好方向：DeepSeek-V4.1-Flash-1017 上，紧凑单步从 100/120 降到 96/120（差 −3.3 pt [−9.2,+1.7]），虽然 raw token 比 .694；紧凑 + 程序通过 101/120，raw token 比 .427，请求比 .622。感知简化仍可能丢信息。</p>
+<div class="note-warn"><b>开发集重合需要明说。</b>210 个 WebArena 任务中有 92 个与 WA60 共享模板；OSWorld 108 个任务中 24 个参与过诊断迭代。报告另给 held-out 子集，本文在 <a href="#n-29">§29</a> 展开，不能把整套结果当作完全未见泛化。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=20" target="_blank" rel="noopener">英文原文表 7、图 17 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-19">19 Bunny 源码：协调器不是“更大的上下文”，而是任务图上的权威（原文 §3.5、§4.1）</h3>
+<div class="note-ask"><b>一个人同时盯五个 Agent，怎样变成只读一个协调会话？</b>需要的不只是“再叫一个模型总结”，而是独立任务历史、分派权限、队列、约束、报告和关闭状态都要持续保存。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-12-coordinator.png" alt="原文图 12：用户、Bunny 协调器和隔离任务会话的消息流，以及协调器上下文与外部工作状态" width="1070" height="1000" loading="lazy"></div><figcaption><b>原文图 12。怎么看：</b>(a) 协调器发送 goal、done_when、用户原话，任务只回结构化报告；任务图、ledger、workspace context、完整对话保存在任一上下文窗口之外。(b) 一个 segment 内只追加 deltas 与 turns，软线后后台重建。(c) 隔离保证任务看不到协调者历史，但完整轨迹仍留原任务供审查。<span class="src">原报告 PDF p.18，图 12</span></figcaption></figure>
+<p>公开实现把图中 Bunny 的组合放在 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/application/session/bunny-composition.ts#L978-L1183" target="_blank" rel="noopener"><code>composeBunnyOwners</code></a>：它先绑定 root participant 和模型计划，再初始化 Bunny、workline 与 <code>AssignmentService</code>，接入消息来源、工作状态、报告、恢复与生命周期。<code>assignmentTools</code> 暴露给协调器的 create、send、stop、summarize 等入口只是薄适配；真实状态变更在下面的服务里。</p>
+<h4>① 一次 <code>assignment_create</code> 怎样变成一个隔离 session</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Bunny 分派源码"><table><caption>真实调用链，而不是从“Coordinator”框猜实现</caption><thead><tr><th scope="col">顺序与源码</th><th scope="col">逐段精读</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/application/session/bunny-composition.ts#L358-L421" target="_blank" rel="noopener">composition 358–421</a></td><td><code>createAssignment</code> 先检查取消，再调用 <code>service.createFromTool</code>；<code>dispatched</code> 只在真正新建而非 request-id 重放时触发。</td></tr>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment.service.ts#L469-L595" target="_blank" rel="noopener">service 469–595</a></td><td>创建入口主动删除陈旧调用方塞来的 <code>model</code>，worker 使用协调器保存的任务模型规则；<code>requestId</code> 用 map 去重，文本审查在写队列外做，最终 <code>serialize</code> 串行化关键状态写。</td></tr>
+<tr><td>同文件 864–939</td><td>先检查调用者、附件、项目与接管目标，再生成 <code>mvs_...</code> session id、选模型和工作目录。能拒绝的错误尽量在磁盘副作用前完成；随后建 session、写 task/space link，只有不排队时才 <code>queue.submit</code>。</td></tr>
+<tr><td>同文件 978–1007、1150–1177</td><td><code>recordSession</code> 设置 <code>parentSessionId: null</code>，工作目录、agent、模型与 purpose 独立记录；<code>makeAssignment</code> 固定 <code>depth: 1</code>，<code>requireAssigner</code> 拒绝任务继续分派任务</td><td>源码直接支持“任务不继承协调者完整历史”和“深度一上限”；子 Agent 仍是任务内部的另一层能力。</td></tr>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/coordinator-text/task-session.ts#L23-L120" target="_blank" rel="noopener"><code>task-session.ts:23–120</code></a></td><td>首消息包含任务内容、完成标准和用户原话；若 brief 已完整引用就不重复。每次请求的 execution reminder 重新附验收标准与全局约束，但不写入历史，放在缓存前缀之后。</td><td>压缩不能悄悄删掉完成条件；工作树、交付物、登录与高风险操作的提示也在这里明确。</td></tr>
+</tbody></table></div>
+<h4>② 二十个槽位与“等待用户不占槽”怎样实现</h4>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment-queue.ts#L15-L189" target="_blank" rel="noopener"><code>AssignmentQueue</code></a> 的 <code>occupied</code> 遍历该用户跨 space 的所有任务：已关闭和 pendingStart 不占；admitted 但尚未可见开始的任务暂时占；等待用户、失败、停止、完成待审不占。<code>startPending</code> 按 queuedAt 排序后 FIFO 补位。报告中的上限是 20，不能误读为每个项目各 20。</p>
+<p>这个类注释写明自己“Not synchronized”；真正的串行保证来自唯一 <code>AssignmentService</code> 的 <code>serialize()</code>：新操作先等前一个 Promise，再在 finally 释放自己的 gate。读占位数、写 pendingStart、真正 start 因而落在同一把逻辑锁内，避免两个空位检查同时通过后超额启动。</p>
+<h4>③ 约束 ledger 怎样只把必要的部分送到任务</h4>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/working-state/render.ts#L20-L215" target="_blank" rel="noopener"><code>working-state/render.ts</code></a> 先保留 active 条目，关闭条目只在七天内显示；裁剪顺序是 closed → open questions → context gaps → corrections/constraints，层内最旧先裁。<code>renderGlobalConstraintExcerpt</code> 只发送 <b>active + global + constraint</b>，按最新优先装进 500 token 上限；correction、开放问题和 space 私有项留在 Bunny。</p>
+<p><code>renderWorkingStateDelta</code> 用状态、类型、范围、正文、替代链接、到期时间等生成 delivery key，与 baseline 比较后只发变化。Bunny 自己刚写的记录不再次作为“新闻”打扰自己；compaction 清 baseline 后重新发完整块。这样减少的是 \(\gamma\) 中的切换和 \(n_{int}\)，而不是靠一轮摘要假定人永远记得约束。</p>
+<div class="note-warn"><b>提示规则不等于权限实现。</b>任务 prompt 要求登录由本人完成、提交与对外发布先问用户，这些是直接可见的产品约束；真正的文件、浏览器和工具权限仍由 host gate 执行。也不能把“独立 session”理解成自动独立 Git worktree：任务可选择项目目录，只有请求且项目满足条件时才创建 worktree。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=22" target="_blank" rel="noopener">英文原文 §4.1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-20">20 回报、审查与恢复：省注意力的是“时机”，不是更频繁的通知（原文 §4.1）</h3>
+<div class="note-ask"><b>后台任务完成时直接打断协调器，不就更快了吗？</b>那样会把每个子任务的状态变化都变成协调器与人重新恢复上下文的理由。真正需要控制的是报告何时进入、包含什么、失败后能否恰好补发。</div>
+<div class="note-pre"><b>先区分报告与审查。</b><p>报告把任务一轮的状态、目标、完成标准、最终回复与产物送到协调器；审查是协调器对这些材料做判断。公开实现还可把独立 verdict 审查派给另一个任务，并设置 gate。两者都可能产生额外 token，所以“减少人的阅读”仍须和式 (9) 的机器成本一起测。</p></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="报告生命周期源码"><table><caption><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/report.service.ts" target="_blank" rel="noopener"><code>AssignmentReportService</code></a> 的核心状态机</caption><thead><tr><th scope="col">源码段</th><th scope="col">逐段阅读</th><th scope="col">改变的人因成本</th></tr></thead><tbody>
+<tr><td>104–211、508–523</td><td>监听 session terminal event；<code>captureOffChain</code> 先审文本再入队；协调器 <code>settled</code> 后才释放暂存报告</td><td>把突发事件改成自然边界上的合并阅读，作用于 \(A_{recap}\)</td></tr>
+<tr><td>848–943</td><td><code>schedule</code> 先短延迟合批，并用 60 秒滚动窗口限频；<code>flush</code> 遇到目标 running 就直接保留；<code>deliver</code> 用 <code>source: communication, allowQueue: false</code> 发独立 turn</td><td>不把报告插进正在生成的回答，也不丢到普通可见消息队列</td></tr>
+<tr><td>225–340</td><td>启动时重新扫未报告轮次与 verdict；中断轮次标为 failed 而不静默重跑；后台每 5 分钟 backstop，最多每报告 6 次</td><td>消除人重启后逐个检查“到底做完没有”的负担</td></tr>
+<tr><td>946–1045</td><td>交付前再检查是否被更新 turn 取代；成功后以 report key、turn id 写 delivery watermark；每个确认独立失败不拖住同批其他报告</td><td>避免过期报告覆盖新进度，支持恢复后恰好补发而非反复提醒</td></tr>
+</tbody></table></div>
+<p>文本体积也有两层裁剪。<a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/text-review/report-reply.ts#L203-L259" target="_blank" rel="noopener"><code>report-reply.ts</code></a> 的 <code>finalReply</code> 在不超过 4k token 时全给独立审查；超过时用二分搜索取不超过 800 token 的头和尾、标注省略量并附全文读取位置。日常报告则进一步只保留开头结论与预览提示。二分判断后还避开 surrogate pair 切断，说明 token 限制和 Unicode 正确性同时处理。</p>
+<p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/review-checks/review-plan.ts#L31-L66" target="_blank" rel="noopener"><code>buildReviewPlan</code></a> 从本轮交付文件计算轻/标准/重档位，先做机器可判定检查，再把没有检查或无法执行的标准留给模型逐项判断。这个实现<b>默认只提供提示，不自行拒绝结论</b>；更强的 <code>bunny.verdictGate</code> 需要显式配置。不能把“有审查提示”写成“每个交付都已机器证明正确”。</p>
+<p>关闭路径也要细读：<code>AssignmentService.summarize</code> 先整批校验再写入，仍有后台工作的任务拒绝关闭；普通报告审查成功可走自动完成，而可选 verdict gate 会要求独立审查已被协调器读取。报告文字概括为“协调器拥有关闭权威”，公开代码则显示其中有多条明确状态路径，不能简化成所有任务都必须调用同一个工具。</p>
+<div class="note-warn"><b>这些源码机制证明了可控状态流，不证明人实际省了时间。</b>后者需要式 (14) 的边界文本转换或真人研究。还应注意“等待用户释放槽位”可能积累决策积压；异步系统只是把等待搬到另一处，并未消除它。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=22" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="#n-21">注意力分钟怎样计算见下一节</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-21">21 式 (14)：怎样把边界文字换算成“人分钟”（原文 §4.2、附录 F.1）</h3>
+<div class="note-ask"><b>不做真人实验，怎样仍能比较“人要看多少、写多少、切换几次”？</b>作者不是直接测人，而是从日志中取出穿过人机边界的文字和返回次数，再乘参数化的阅读、书写与恢复速率。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-18-attention-denominator.png" alt="原文图 18：每项任务的读与写归入任务，切换、轮询与源任务转发归入 recap，被动等待不计入" width="1040" height="545" loading="lazy"></div><figcaption><b>原文图 18。怎么看：</b>橙色读和灰色写归入对应任务；轮询、恢复上下文与源任务侧转发统一进入下方的 \(A_{recap}\)，每次运行只记一遍。方框大小不是时长，等待 Agent 运行和空闲都不计入。<span class="src">原报告 PDF p.25，图 18</span></figcaption></figure>
+<div class="formula">$$
+A_{read,i}=\phi\frac{\lambda O_i^{vis}}{\nu_r},\qquad
+A_{write,i}=\frac{\lambda\mu_i}{\nu_w},\qquad
+A_{recap}=\phi\frac{\lambda O^{rec}}{\nu_r}+n_{sw}\bar r,
+$$
+$$
+a_i=A_{read,i}+A_{write,i},\qquad A=\sum_i a_i+A_{recap}.
+\tag{14}$$</div>
+<p>\(O_i^{vis}\) 是第一次展示给人的任务相关文本 token，含每任务最多四个交付文件的检查配额，跨提交按内容 hash 去重；\(\mu_i\) 是初始任务之后，模拟用户追加消息的 token；\(O^{rec}\) 是一次覆盖多个任务的总结文本；\(\phi\in[0,1]\) 是实际阅读比例；\(n_{sw}\bar r\) 是返回会话的恢复成本。</p>
+<div class="note-pre"><b>单位必须一致。</b><p>\(\lambda\) 用于 words/token 的换算；当速率用 words/min 时，token × words/token ÷ words/min 才是分钟。报告 Example A 采用 token-rate 口径，直接令 \(\lambda=\phi=1\)，读速 \(\nu_r=300\) token/min，写速 \(\nu_w=30\) token/min，每次返回 \(\bar r=5s=1/12min\)。日志用 tiktoken 0.12.0 的 o200k_base 计数。</p></div>
+<p><b>本站完整推算：</b>设两个通过任务的首次阅读合计 3,000 token，追加写作 60 token，共享 recap 150 token，发生两次返回、每次 5 秒，则</p>
+<div class="formula">$$A_{read}=\frac{3000}{300}=10,\quad A_{write}=\frac{60}{30}=2,\quad A_{recap}=\frac{150}{300}+2\times\frac5{60}=0.6667,$$
+$$A=12.6667\ \text{min},\quad E=2/A=.1579\ \text{tasks/min},\quad E_{hr}=60E\approx9.47\ \text{tasks/h}.$$</div>
+<p> sensitivity grid 取 \(\nu_r\in\{200,300,500\}\)、\(\nu_w\in\{20,30,60\}\)、\(\bar r\in\{0,5,15,30,60\}\) 秒，共 \(3\times3\times5=45\) 点。只有某对比较在全部 45 点满足 \(A_{cand}/A_{ctrl}<1\)，才称方向稳健；这不是 45 次独立实验。</p>
+<p>八组实验每条件使用同一组 24 任务：16 个二元验收任务和 8 个连续分数 GDPval。\(W\) 只数前 16 个通过任务，但 \(A\) 和 \(\tau_{raw}\) 覆盖全部 24 个，所以 \(E_{hr}\) 是保守的整套二元吞吐；GDPval 的 \(Q\) 必须另列。</p>
+<div class="note-warn"><b>这是代理指标，不是真人时间。</b>Bunny 与 batch 的 \(n_{sw}=0\) 来自“留在一个用户线程”的计数约定，即使产品允许打开侧面板也不额外计费；这会把部分真实检查行为排除。附录用阅读与打字文献设定范围，但没有在本批用户身上校准真实 dwell time。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=24" target="_blank" rel="noopener">英文原文 §4.2、式 (14) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-22">22 八组注意力实验： Bunny 稳定的是方向，不是“人人省 70%”（原文 §4.3）</h3>
+<div class="note-ask"><b>协调器究竟是在减少切换，还是只把总结写短了？</b>作者设置单任务对照、Bunny 协调器与共享上下文 batch，分别换模型和并发上限 \(K=3,5\)，再把同一日志放进 45 点参数网格。</div>
+<div class="note-pre"><b>先读清分组。</b><p>G1/G2 是 Flash Medium/High 单任务；G3/G4 是 M4 Medium/High 单任务；G5 为 Flash coordinator + Flash workers，对照 G2；G6 为 M4 + M4，对照 G4；G7 为 Flash coordinator + M4 High workers，对照 G4 和 G6；G8 把 \(K\) 个任务放进一个共享 M4 session，对照 G3。每个 \(K\) 下八组各跑 24 任务，合计 \(2\times8\times24=384\) 个原生任务评估。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-20-attention-ratios.png" alt="原文图 20：K 等于 3 与 5 时 Bunny 和共享 batch 的换算注意力比值及 45 点范围" width="1080" height="425" loading="lazy"></div><figcaption><b>原文图 20。怎么看：</b>横轴 \(A_{cand}/A_{ctrl}<1\) 才有利于候选；点是 Example A，横线是 45 点范围。橙色 Bunny 核心比较全在 1 左侧，绿色 G8 在 K=3 可到 2.055，在 K=5 又降到 .364。这里的“范围”是速率参数敏感性，不是 bootstrap 置信区间。<span class="src">原报告 PDF p.27，图 20</span></figcaption></figure>
+<div class="table-wrap" tabindex="0" role="region" aria-label="注意力比值与质量"><table><caption>报告表 26 的核心比较；ΔW 为 16 个二元任务的通过数差，ΔQ 为 8 个 GDPval 的均分差</caption><thead><tr><th scope="col">比较</th><th scope="col">K=3：Example A / 45 点范围</th><th scope="col">K=5：Example A / 45 点范围</th><th scope="col">质量与资源提醒</th></tr></thead><tbody>
+<tr><td>G2 → G5（全 Flash Bunny）</td><td>.352 / .131–.386</td><td>.316 / .137–.363</td><td>ΔW 均 −1；ΔQ 分别 −.0129、−.0270；solver raw token 约为 G2 的 2.00–2.27×</td></tr>
+<tr><td>G4 → G6（全 M4 Bunny）</td><td>.803 / .328–.869</td><td>.667 / .350–.700</td><td>ΔW −1、−2；ΔQ −.0767、−.0197，无正式等价结论</td></tr>
+<tr><td>G4 → G7（Flash 协调 + M4 工作）</td><td>.600 / .245–.649</td><td>.509 / .267–.535</td><td>ΔW 0、−2；ΔQ −.0191、−.0293；约 90% token 仍在 M4 High</td></tr>
+<tr><td>G6 → G7</td><td>.747 / .747–.747</td><td>.763 / .763–.763</td><td>ΔW +1、0；ΔQ +.0576、−.0096</td></tr>
+<tr><td>G3 → G8（共享 batch）</td><td>2.055 / .958–2.191</td><td>.364 / .228–.378</td><td>K=3 跨 1，方向不稳健；输出拼接或摘要长度改变结果</td></tr>
+</tbody></table></div>
+<p>“注意力比值”和“效率增益”不能在没有检查时直接互为倒数。由定义：</p>
+<div class="formula">$$G_{att}-1=\frac{W_{cand}/A_{cand}}{W_{ctrl}/A_{ctrl}}-1
+=\frac{W_{cand}/W_{ctrl}}{A_{cand}/A_{ctrl}}-1.$$</div>
+<p><b>本站按表 9 推算：</b>K=3 的 G2→G5 中，\(A\) 为 170.71→60.01，但 \(W\) 是 14→13。因此 \(G_{att}-1=(13/14)/(60.01/170.71)-1\approx1.642\)，即报告 +164.2%；不是直接计算 \(1/.352-1\) 后的约 184%。这正是成本和质量要一起报的原因。</p>
+<p>在 Example A 下，K 从 3 增到 5，G5/G6/G7 的 \(A_5/A_3\) 为 1.300、.893、.912，而 G2、G3 单任务对照为 1.445、2.392。它支持“协调器吸收了一部分切换成本”，但单 run、固定模拟用户和小样本波动不能证明随着更多人、更多任务也一定平坦。</p>
+<p>质量方面，全 16 条件合计二元通过 217/256（84.8%），128 个 GDPval run 平均 .8136。G6 在 K=3 的 GDPval .7804 低于 G4 .8571，K=5 又恢复 .8124；作者把它作为小样本波动呈现，没有给这些差配正式非劣区间。</p>
+<div class="note-warn"><b>论文的稳健结论是有限而具体的：</b>四个 Bunny 核心比较在两个 \(K\)、全部 45 个速率点上方向均 <1；它不等于真人节时已被证实，也不等于全 Flash 是同等质量最低成本方案。Bunny 的阅读减少与 raw solver token 增加必须一起保留。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=25" target="_blank" rel="noopener">英文原文 §4.3、表 9 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-23">23 模型搭配：为什么强模型放协调器，便宜模型放 workers（原文 §4.4）</h3>
+<div class="note-ask"><b>多会话协调多花的 token，能否用模型分工把价格降下来？</b>关键观察是约 90% token 来自 worker 的探索与执行，约 10% 来自 coordinator 的约束理解、任务分解与验收。这两个角色对能力和价格的要求不对称。</div>
+<p>作者先固定 worker，比较协调器行为：DeepSeek worker 的 68 个匹配评价中，M4 Medium 总体 73.2，DeepSeek High 69.6，M3.1-Flash High 65.1；需求理解、分派与验证、状态汇报三个维度都保持同向。另用 M3.1 worker 的 69 个匹配评价复测，M4 High/Medium 为 73.1/72.9，M3.1 High 为 65.3，差异主要来自需求理解和验证。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-22-model-pairing.png" alt="原文图 22：六种 Bunny 模型搭配的相对价格加权成本与 benchmark 均分" width="1060" height="610" loading="lazy"></div><figcaption><b>原文图 22。怎么看：</b>横轴是全 M4 High coordinator + M4 Medium worker = 1.00× 的价格成本，纵轴是 111 任务平均质量。标签顺序为“协调器 + worker”。折线只是已观察点的 Pareto 视觉引导，不是统计优势证明；DeepSeek + DeepSeek 的空心点没有与其他点相同的 BrowseComp delivery-extraction rerun。<span class="src">原报告 PDF p.29，图 22</span></figcaption></figure>
+<div class="table-wrap" tabindex="0" role="region" aria-label="协调器与工作模型成本"><table><caption>报告表 10：API list price，四 scheduled rounds/task；点估计不证明等价</caption><thead><tr><th scope="col">Coordinator</th><th scope="col">Worker</th><th scope="col">相对 \(C_{cost}\)</th><th scope="col">元/任务</th><th scope="col">均分 \(Q\)</th></tr></thead><tbody>
+<tr><td>DeepSeek High</td><td>DeepSeek High</td><td>.18×</td><td>2.28</td><td>.658（口径未完全 harmonized）</td></tr>
+<tr><td>M4 Medium</td><td>DeepSeek High</td><td>.23×</td><td>2.97</td><td>.681</td></tr>
+<tr><td>M4 High</td><td>DeepSeek High</td><td>.28×</td><td>3.63</td><td>.688</td></tr>
+<tr><td>M4 Medium</td><td>M3.1-Flash High</td><td>.37×</td><td>4.73</td><td>.676</td></tr>
+<tr><td>M4 High</td><td>M3.1-Flash High</td><td>.45×</td><td>5.73</td><td>.689</td></tr>
+<tr><td>M4 High</td><td>M4 Medium</td><td>1.00×</td><td>12.87</td><td>.700</td></tr>
+</tbody></table></div>
+<p>每百万 token 的普通输入/缓存读/输出费率依次是：M4 为 CNY 5/.30/20，M3.1-Flash 为 1/.10/4，DeepSeek 峰值费率为 2/.04/8。把它们代入式 (4) 才能复现价格；不能只拿 90/10 乘普通输入费率，因为缓存与输出的比例也改变成本。</p>
+<p><b>本站构造一个反例说明这一点：</b>若 90% token 在 worker、10% 在 coordinator，且全部都是普通输入，则 M4 + DeepSeek 相对全 M4 的比为 \(\frac{0.1\times5+0.9\times2}{5}=.46\)，而不是表中的 .28。差额不是数据错误，而是这个构造忽略了实际缓存读、输出和各角色不同组成；必须从式 (4) 的逐项日志计算。</p>
+<p>角色反转最能说明结构：DeepSeek High 协调 M4 High worker 时，超过 94% token 仍在 M4 High，成本变为 1.08×，benchmark 均分 .654，行为 rubric 68.0。便宜模型放在少数但关键的协调位置，并没有带来“便宜又一样好”。</p>
+<div class="note-warn"><b>论文支持的是两个工作区间，而不是永远多 Agent。</b>单任务或紧耦合长程工作中，协调器是纯 turn 与前缀开销，M4 solo 更合适；可分解多任务才考虑 M4 coordinator + Flash workers。111 任务上 .688–.689 对 .700 是质量点估计下降，不能写成“55%–77% 降价且质量等价”。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=27" target="_blank" rel="noopener">英文原文 §4.4、图 21–22 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-24">24 式 (15)–(17)：长尾能力为什么会“放着不用也收费”（原文 §5.2–5.3）</h3>
+<div class="note-ask"><b>为什么一个工具即使很少使用，也可能让整个 Agent 更贵？</b>因为它的 schema 出现在所有请求的缓存前缀里，包括大量与它无关的请求。建设成本是一次性的，持有成本却随请求数增长。</div>
+<div class="note-pre"><b>把上下文占用与进程内存分开。</b><p>令 \(h_c\) 为能力 \(c\) 在每个请求前缀中增加的 token，\(N_P\) 为所有持有者产生的总请求数，\(\alpha_c\) 是缓存读权重。这里的 \(h_c\) 不是进程 RSS，也不是工具执行时产生的所有 token；它是“尚未使用就已经进入 prompt”的持有量。</p></div>
+<div class="formula">$$M_c=M_c^{upkeep}+\alpha_c h_cN_P.\tag{15}$$</div>
+<p>第一项是固定 revision upkeep，第二项是随请求数累积的上下文持有税。把它代入式 (8) 的 \(\Lambda_c=n_c\bar\Delta_c/(B_c+M_c)\)，净正杠杆 \(\Lambda_c>1\) 等价于：</p>
+<div class="formula">$$n_c\bar\Delta_c>B_c+M_c^{upkeep}+\alpha_ch_cN_P.\tag{16}$$</div>
+<p>若持续复用率 \(r_c=n_c/N_P\)，则 \(N_P=n_c/r_c\)。每个复用任务的总成本扣除基线 \(c_0\) 后为：</p>
+<div class="formula">$$-\bar\Delta_c+\frac{B_c+M_c^{upkeep}}{n_c}+\frac{\alpha_ch_c}{r_c}.$$</div>
+<p>当 \(n_c\to\infty\) 时，一次性建设与维护项消失，但每次复用仍需摊 \(\alpha_ch_c/r_c\)。所以长期净节省为 \(\bar\Delta_c-\alpha_ch_c/r_c\)，有限回本点变为</p>
+<div class="formula">$$n_c^*=\frac{B_c+M_c^{upkeep}}{\bar\Delta_c-\alpha_ch_c/r_c},
+\qquad \bar\Delta_c-\frac{\alpha_ch_c}{r_c}>0
+\iff r_c>r_c^*=\frac{\alpha_ch_c}{\bar\Delta_c}.
+\tag{17}$$</div>
+<p>如果 \(r_c\le r_c^*\)，即使无限增加任务，边际节省也无法覆盖持续税；等号只在无限远处抵消，不是一个有限回本点。若 \(r_c\) 大于阈值，式 (8) 的渐近成本从 \(c_0-\bar\Delta_c\) 上移为 \(c_0-(\bar\Delta_c-\alpha_ch_c/r_c)\)。</p>
+<p><b>本站按报告例子复算：</b>162 个工具全内联时，平均每工具约 \(46168/162\approx285\) token；延期后约 \(2000/162\approx12\)。取 \(\alpha_c=.2\)、每次实际复用可省 \(\bar\Delta_c=1000\) weighted tokens：</p>
+<div class="formula">$$r^*_{inline}\approx\frac{.2\times285}{1000}=.057\approx1/17.5,\qquad
+r^*_{deferred}\approx\frac{.2\times12}{1000}=.0024\approx1/417.$$</div>
+<p>对应报告的约“1/18 → 1/400”，阈值约降 23 倍。这是<b>说明性假设，不是某个真实工具的 \(\Lambda_c\)</b>；搜索请求和可能的错误已应算进 \(\bar\Delta_c\)，真实节省必须由配对反事实测量。</p>
+<p>工具延期减 \(h_c\)，技能描述预算把新增技能边际占用压到名字，窗口冻结避免安装插件让整个前缀 miss。它们作用在不同项，却共同降低能力生态的回本门槛。</p>
+<div class="note-warn"><b>为什么不直接报告每个插件的 \(\Lambda\)？</b>报告明确缺三种数据：同一任务有/无能力的配对反事实 \(\bar\Delta_c\)；独立完成任务的复用数 \(n_c\)，而非原始调用次数；以及逐包的建设人分钟。安装量与调用日志只能说明覆盖和频率，不能证明净收益。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=30" target="_blank" rel="noopener">英文原文 §5.2–5.3、式 (15)–(17) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-25">25 插件与 Mini App 源码：可复用的不是一段聊天，而是有生命周期的能力（原文 §5.1–5.4）</h3>
+<div class="note-ask"><b>怎样把一个有效工作流带到下一个任务，同时不把所有工具说明永久塞入上下文？</b>作者把技能、插件和 Mini App 作为包装载体；真正难点是安装、运行、更新、撤销和权限，而非只有一个可下载文件。</div>
+<p>插件是版本化分发单位，可以捆绑 skills、MCP servers、hooks、subagents、connectors 与 Mini App。Mini App 再提供两个表面：人操作交互 web view，Agent 调程序化工具；Node backend 在单独进程，共享持久项目状态。公开目录注册仍需走 Tool Search 和技能预算，因此包装能力与式 (17) 的持有税直接相连。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-23-miniapp-state.png" alt="原文图 23：人和 Agent 分别通过图形界面与工具操作同一持久项目状态，并共同检查预览" width="1040" height="415" loading="lazy"></div><figcaption><b>原文图 23。怎么看：</b>中间绿色是持久项目对象，不是导出的 MP4；左侧人可以直接编辑与撤销，右侧 Agent 用工具批量修改，双方都对同一预览检查。MiniMax Video 的例子是保存可编辑时间线，而不是只保存一次对话。<span class="src">原报告 PDF p.33，图 23</span></figcaption></figure>
+<h4>发布与运行：prepare → commit → finalize，失败走 rollback</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Mini App 与插件生命周期源码"><table><caption>源码证明的是宿主生命周期，不是声称某个插件一定节省成本</caption><thead><tr><th scope="col">模块与语句</th><th scope="col">源码级解释</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/plugin-system/publication.ts#L94-L134" target="_blank" rel="noopener"><code>plugin-system/publication.ts:94–134</code></a></td><td><code>preparePluginPublication</code> 先准备 Mini App participant，再决定沿用当前 MCP runtime 或建立隔离 runtime；待发布对象携带 snapshot、commit、rollback、finalize，而非只写一份文件。</td></tr>
+<tr><td>同文件 214–238</td><td>提交按 prepared commit 与 participant commit 顺序执行；回滚用 <code>runAllFinally</code> 让两侧清理都能尝试；<code>assertPluginPublicationFence</code> 拒绝 scope 改变后的过期提交。</td><td>降低“插件工具更新了，但 Mini App 仍是旧版”的半更新状态。</td></tr>
+<tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/miniapp/supervisor/supervisor.ts#L58-L145" target="_blank" rel="noopener"><code>miniapp/supervisor.ts:58–145</code></a></td><td>分别保存 active、retiring、disabled、cold、quarantined 和显式停止状态；启动时从 state store 恢复。新 prepare 会取消被取代的旧 prepare 并等待其 rollback，避免两个版本同时接管。</td></tr>
+<tr><td>同文件 147–296</td><td>候选在准备前后都重新验证；可复用 runtime 与强制启动分开；commit 前保存 publication memory 和持久化补偿，commit 后可 rollback，finalize 后再清理已经 drain 的旧 generation。</td><td>“直接编辑同一项目”由可靠的进程代际切换托底，而不是覆盖正在使用的实例。</td></tr>
+</tbody></table></div>
+<p>报告中的 MiniMax Code Stack 把工程习惯整理成 <code>SKILL.md</code>、检查清单与工作流，包括 19-skill 日常工程栈与 MR review 栈。它们降低 \(B_c\)、共享 \(M_c^{upkeep}\)，但未给出实测 \(\Lambda_c\)。MiniMax Video 的共享时间线把人的局部编辑从“写一段自然语言让 Agent 再做一次”变成直接操作，再让 Agent 把样式传播到其余五个标题；这是一则架构案例，不是计时实验。</p>
+<div class="note-warn"><b>公开实现边界：</b>本页核验的是固定 commit 的宿主、插件发布和 Mini App 进程协调代码，不把报告案例当成已读完 MiniMax Video 的全部应用源码。安装/调用日志无法给出反事实 \(\Delta\)，所以“共享项目状态更合理”与“实测提升多少”仍是两种结论。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=30" target="_blank" rel="noopener">英文原文 §5 ↗</a> · <a href="https://github.com/MiniMax-AI/mcode-stack" target="_blank" rel="noopener">MiniMax Code Stack 官方仓库 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-26">26 式 (18)：为什么平均分、每通过任务 token、请求和重试要分开（原文 §6.1、附录 B.2）</h3>
+<div class="note-ask"><b>同一批 run 里既有执行失败，又有缺 usage 的调用，应该怎样计算质量与资源？</b>如果统一只保留成功且有日志的 run，指标会偏乐观；作者因此让质量与资源各自有明确分母。</div>
+<div class="formula">$$
+Q(h)=\frac1{|P|}\sum_{i\in P}q_i(h),\qquad
+TPS(h)=\frac{\sum_i\tau_{raw,i}(h)}{\sum_i z_i(h)},\quad
+RPS(h)=\frac{\sum_iN_i(h)}{\sum_i z_i(h)},\quad
+RtPS(h)=\frac{\sum_ir_i(h)}{\sum_i z_i(h)}.
+\tag{18}$$</div>
+<p>\(P\) 是所有 scheduled runs，\(q_i\in[0,1]\)，二元接受为 \(z_i\in\{0,1\}\)；部分给分套件严格令 \(z_i=\mathbb1[q_i=1]\)。执行失败在 \(Q\) 中计 0。TPS/RPS/RtPS 分别是 raw token、模型请求、重试之和除以 accepted 数；judge 与 simulated-user 调用不计入 solver 资源。</p>
+<p><b>本站推算：</b>两个 scheduled runs 的分数为 1、0，raw token 为 30、60，请求为 3、7，重试为 0、2。则 \(Q=.5\)，TPS \(=90/1=90\)，RPS \(=10\)，RtPS \(=2\)。如果改报“每 scheduled run 平均 token”，会得到 45；那是另一个问题，不能混用。</p>
+<p>当 \(\alpha_u=\alpha_c=\alpha_o=1\) 时，raw 效率 \(\eta_{raw}=W/\sum_i\tau_{raw,i}\)。等权二元套件中 \(W=\sum_i z_i\)，所以</p>
+<div class="formula">$$G_{raw}=\frac{\eta_{raw}(h_1)}{\eta_{raw}(h_0)}
+=\frac{\sum\tau_{raw,0}/\sum z_0}{\sum\tau_{raw,1}/\sum z_1}
+=\frac{TPS(h_0)}{TPS(h_1)}.$$</div>
+<p>而 \(G_{tok}\) 使用式 (3) 的加权 \(\tau\)，并非 \(G_{raw}\) 换了一个名字。报告的所有区间是 95% task-cluster bootstrap percentiles，即按任务整簇重采样，而不是把同任务的多次 run 当独立样本。</p>
+<div class="note-warn"><b>式 (18) 的 TPS 与表 15 的“per assigned task”分母不同。</b>前者除以 accepted 数，后者为横向比较除以全部 230 个 assigned tasks。资源均值还只覆盖 usage-complete runs；执行失败记 0 分不代表这次失败自动有完整资源日志。读任何表格先看分母，再看箭头。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=47" target="_blank" rel="noopener">英文附录 B.2、式 (18) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-27">27 Benchmark 总览：先小切片诊断，再在完整与留出集上验证（原文 §6.1–6.4）</h3>
+<div class="note-ask"><b>完整 Agent benchmark 成本很高，工程迭代怎样避免每次都烧掉整套资源？</b>报告采用“两速循环”：轻量 TUI 在人工审查的小诊断切片上找通用缺陷，机制收敛后才进入完整与 held-out 套件。桌面与终端共享核心 runtime，GUI 特有问题才走更重 VM。</p>
+<p>这个流程的贡献不是“小套件可以代替大套件”，而是把故障定位与最终判定分开。verifier 被冻结并版本化；变更后在归档轨迹上 replay，历史 verdict 不被覆盖。PTC 开启时，verifier 还要看 <code>run_code</code> 内部执行的工具操作，而不只是最外层名字。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="公开基准结果"><table><caption>报告表 12：公开套件上的内部评估；不同行的任务、模型配置与判分不同，不跨行汇总 token</caption><thead><tr><th scope="col">公开套件</th><th scope="col">任务 × 重复</th><th scope="col">分数（0–100）</th></tr></thead><tbody>
+<tr><td>DeepSWE</td><td>113 × 4</td><td>68.14</td></tr>
+<tr><td>ProgramBench</td><td>200 × 1</td><td>74.81</td></tr>
+<tr><td>Terminal-Bench 2.1</td><td>89 × 5</td><td>92.13</td></tr>
+<tr><td>Terminal-Bench 4.0 CPU</td><td>63 × 3</td><td>35.98</td></tr>
+<tr><td>Terminal-Bench-Science 0.1</td><td>70 × 3</td><td>15.24</td></tr>
+<tr><td>BrowseComp</td><td>1266 × 1</td><td>87.44</td></tr>
+<tr><td>DRACO</td><td>100 × 1</td><td>69.36</td></tr>
+<tr><td>GDPval</td><td>220 × 1</td><td>88.33</td></tr>
+<tr><td>APEX-Agents</td><td>480 × 1</td><td>48.33</td></tr>
+<tr><td>AutomationBench</td><td>600 × 1</td><td>46.17</td></tr>
+<tr><td>OSWorld 2.1</td><td>108 × 2</td><td>69.21</td></tr>
+<tr><td>WebArena Veriﬁed hard subset</td><td>210 × 1</td><td>82.86</td></tr>
+</tbody></table></div>
+<p>其中软件工程、BrowseComp、DRACO、GDPval 主要使用 0.8.0、同一 M4 checkpoint 和 max reasoning effort；WebArena 是表 7 的 programs-on；APEX、AutomationBench 与 OSWorld 有各自配置。BrowseComp 和 DRACO 使用 M4 judge。它们证明“该系统在这批版本和 verifier 下得到这些分”，不自动证明优于其他团队在不同 harness 下的公开分数。</p>
+<h4>79-task 自建工作套件：成本集中在 spreadsheet</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="79 任务工作套件"><table><caption>报告表 13：M4 max effort，3 runs/task；\(\alpha_c=.2,\alpha_o=4\)</caption><thead><tr><th scope="col">产物类型（任务数）</th><th scope="col">分数</th><th scope="col">raw token/run</th><th scope="col">weighted \(\tau\)/run</th><th scope="col">cache hit</th><th scope="col">占全套件 \(\tau\)</th></tr></thead><tbody>
+<tr><td>Spreadsheet（52）</td><td>77.51%</td><td>26.53M</td><td>6.90M</td><td>98.2%</td><td>71.6%</td></tr>
+<tr><td>Document（20）</td><td>80.76%</td><td>15.14M</td><td>4.16M</td><td>97.9%</td><td>17.1%</td></tr>
+<tr><td>Workspace（4）</td><td>92.45%</td><td>32.60M</td><td>9.06M</td><td>97.7%</td><td>7.5%</td></tr>
+<tr><td>Web page / slides（3）</td><td>80.96%</td><td>22.04M</td><td>6.16M</td><td>97.1%</td><td>3.8%</td></tr>
+<tr><td><b>全套件（79）</b></td><td><b>79.22%</b></td><td><b>23.72M</b></td><td><b>6.28M</b></td><td><b>98.1%</b></td><td><b>100%</b></td></tr>
+</tbody></table></div>
+<p>237 个 scheduled runs 中 5 个执行失败记 0，资源只覆盖 232 个 usage-complete runs。79 个任务有预注册 \(\varepsilon=5pt\) release gate；各任务预先固定等权二元 rubric checks。报告还给出 file-edit kernel 通过率 .925→.978（93 任务）和带 truncation recovery 的检索准确率 .706→.754；这些属于 kernel 诊断摘要，不应直接当完整 79 任务的同等因果证据。</p>
+<h4>跨代与跨家族：哪些收益留下，哪些被模型吸收</h4>
+<div class="table-wrap" tabindex="0" role="region" aria-label="跨模型机制对照"><table><caption>报告表 14：\(G_{tok}\) 用加权成本，\(G_{raw}\) 用单位权重 raw token</caption><thead><tr><th scope="col">机制与指标</th><th scope="col">M3.1-Flash</th><th scope="col">DeepSeek-V4.1-Flash-1017</th><th scope="col">M4</th><th scope="col">解释</th></tr></thead><tbody>
+<tr><td>Tool Search，162 工具 \(G_{tok}\)</td><td>2.02</td><td>1.85</td><td>1.87</td><td>结构收益跨 tier 保留</td></tr>
+<tr><td>参数修复：调用错误率</td><td>3.15% → .46%</td><td>.45% → .51%（不显著）</td><td>.41% → .31%（不显著）</td><td>模型补丁被更强模型吸收</td></tr>
+<tr><td>窗口冻结：前缀一致 / uncached 变化</td><td>2%→98% / −94.7%</td><td>0%→100% / −95.9%</td><td>0%→100% / −95.9%</td><td>运行时不变量，不依赖模型变聪明</td></tr>
+<tr><td>紧凑浏览器观察，WA60 \(G_{raw}\)</td><td>1.63</td><td>1.38</td><td>1.59</td><td>保留，但幅度不同</td></tr>
+<tr><td>观察 + 程序，WA60 \(G_{raw}\)</td><td>3.58</td><td>2.37</td><td>3.31</td><td>跨家族保留，不等于 \(G_{tok}\)</td></tr>
+</tbody></table></div>
+<p>M3.1 的 Tool Search 增益区间为 1.58–2.57，DeepSeek 为 1.48–2.30；它们与非参数修复机制相比更可能持续。但历史行跨旧客户端构建，严格的式 (2) \(I_k\) 仍待冻结 build 的共享套件验证。</p>
+<div class="note-warn"><b>这套 benchmark 证据是“一组局部答案”，不是一个统一排行榜。</b>样本、judge、并发、上下文、任务重复和套件配置都不同。正确读法是每个机制回查自己的对照；错误读法是把所有分数汇成一个看起来精确的“Agent 能力指数”。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=34" target="_blank" rel="noopener">英文原文 §6.1–6.4、表 12–14 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-28">28 八 harness 横向比较：MiniMax 在前沿，pi 的 token 更少（原文 §6.5、附录 D.2）</h3>
+<div class="note-ask"><b>怎样控制模型差异，真正观察 harness 的成本？</b>作者让八个 harness 使用同一 M4 checkpoint、同一 230-task 规格、相同超时、冻结 verifiers 和调度并发 250，同时保留各家的原生默认配置。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-26-harness-pareto.png" alt="原文图 26：八个 harness 的分数与每 assigned task raw candidate token，MiniMax Code 位于观察到的 Pareto 前沿" width="1060" height="720" loading="lazy"></div><figcaption><b>原文图 26。怎么看：</b>横轴向左更省，纵轴向上更好；虚线连接观察到的不被支配点。MiniMax Code 与 Claude Code 分数接近但 token 约为后者四成；pi 更左却更低，所以不存在“越少 token 必然质量相同”或“高分者中 MiniMax 绝对最少”的简单结论。<span class="src">原报告 PDF p.38，图 26</span></figcaption></figure>
+<div class="table-wrap" tabindex="0" role="region" aria-label="八 harness 对照"><table><caption>报告表 15：捕获时单快照；raw token 总量 / 全部 230 assigned tasks；\(\tau\) 使用 \(\alpha_c=.2,\alpha_o=4\)</caption><thead><tr><th scope="col">Harness</th><th scope="col">版本</th><th scope="col">Score</th><th scope="col">raw 总量</th><th scope="col">raw / 任务</th><th scope="col">weighted \(\tau\)/任务</th></tr></thead><tbody>
+<tr><td>Claude Code</td><td>2.1.280</td><td>58.18%</td><td>11.092B</td><td>48.23M</td><td>11.16M</td></tr>
+<tr><td>oh-my-pi</td><td>18.2.7</td><td>57.64%</td><td>5.478B</td><td>23.82M</td><td>6.14M</td></tr>
+<tr><td><b>MiniMax Code</b></td><td><b>0.8.0</b></td><td><b>57.59%</b></td><td><b>4.755B</b></td><td><b>20.68M</b></td><td><b>5.01M</b></td></tr>
+<tr><td>OpenCode</td><td>1.18.32</td><td>56.96%</td><td>5.911B</td><td>25.70M</td><td>6.04M</td></tr>
+<tr><td>Codex</td><td>0.153.4</td><td>56.90%</td><td>4.901B</td><td>21.31M</td><td>5.03M</td></tr>
+<tr><td>DeepSeek Harness</td><td>0.2.0-rc.2</td><td>56.87%</td><td>5.522B</td><td>24.01M</td><td>6.03M</td></tr>
+<tr><td>standalone pi</td><td>0.80.7</td><td>54.19%</td><td>3.991B</td><td>17.35M</td><td>4.21M</td></tr>
+<tr><td>Hermes Agent</td><td>0.18.2</td><td>53.89%</td><td>5.433B</td><td>23.62M</td><td>5.62M</td></tr>
+</tbody></table></div>
+<p><b>本站重算主要差异：</b>MiniMax 对 Claude 的 raw 降幅为 \(1-20.68/48.23=57.12\%\)，weighted 降幅为 \(1-5.01/11.16=55.11\%\)。前六名的分数范围是 \(58.18-56.87=1.31\) pt，raw token 范围约 2.33×；所有八个一起算，从 pi 的 17.35M 到 Claude 的 48.23M 为约 2.78×。</p>
+<p>没有一个 harness 在更少 raw 或 weighted token 下分数比 MiniMax 更高，但 pi 用 16.1% 更少 raw token、16.0% 更低 \(\tau\)，分数低 3.40 pt（95% 区间 [−.45,+7.46]，区间方向按 MiniMax−pi 理解）。MiniMax 对 Claude 的 ΔQ 为 −.59 pt [−3.65,+2.46]，对 oh-my-pi、OpenCode、Codex、DeepSeek Harness 的配对区间也都跨零；这是一种未分出显著质量差异的单次快照。</p>
+<p>所有八家 gateway cache reads 占 candidate tokens 的 94.5%–97.7%；MiniMax 为 96.4%，所以只报 raw 会把缓存成本结构藏起来。候选量包含 M4 的所有任务尝试与自动重试，不含 judge 和非 M4 辅助模型；角色路由系统省略非 M4 辅助调用这一点意味着不能把所有外部基建都当成已计入。</p>
+<p><b>捕获与最终完成不要拼表：</b>表 15 捕获时 MiniMax 与 pi 各有一个 trailing in-flight task，Score 用 229/230；token 总量仍除以全部 230 assigned tasks。附录 D.2 报告两者最终完成后全 230 分数分别为 <b>57.75%</b> 和 <b>53.99%</b>，MiniMax 对 Claude 的最终 ΔQ 为 −.43 pt [−3.47,+2.61]。本页保留两个口径，不把最终分数塞回捕获时 token 表。</p>
+<div class="note-warn"><b>这仍不是“所有 harness 的普遍定律”。</b>每家使用原生默认，上下文和 compaction 阈值不同；pi 客户端声明 1.5M，其他主要 1M，Codex 输出未设同等 128k cap。它是单次、固定版本、固定任务的联合系统比较，最能支持“模型外的执行结构值得独立测量”，不能推出所有模型、工作负载与未来版本的排序。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=37" target="_blank" rel="noopener">英文原文 §6.5、表 15 ↗</a> · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=50" target="_blank" rel="noopener">附录 D.2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-29">29 附录 A–F：每个“主结论”背后到底跑了什么</h3>
+<div class="note-ask"><b>读完主线后，怎样核查这些数字不是由样本筛选、旧版本或估算口径造出来的？</b>附录把评测平台、任务 cohort、实现窗口、精确 token ledger 和注意力协议展开。它们不是可跳过的参考文献列表。</div>
+<h4>A–B：贡献者与实验系统</h4>
+<p>附录 A 只提供按字母排序的贡献者名单，没有个人分工，因此本页不编造“某人负责某模块”。附录 B.1 描述内部平台：版本化任务库、Linux/Windows/macOS sandbox images、冻结 verifiers，以及数百并发沙箱。一次覆盖 1,687 条轨迹的 verifier replay 改变了两个 verdict；这同时说明归档重放有用，也说明 verifier 本身会演化。</p>
+<p>B.3 的 M4 Tool Search 主实验用 1M 窗口、Anthropic-compatible API、直接工具调用、无 web search，M4 judge 按 1/.5/0 给 claims 评分，≥.5 为通过；freeze 用精确文件匹配。五个 epoch、10,000 次 task bootstrap；两个无法获得 sandbox Bitcoin 价格的主套件任务被排除，剩 40 个可评分任务、200 对。所有 2,439 个 M4 session 完成，2,295 个 judged session 获得首次有效 verdict。跨家族轮次则有 2,094 scheduled sessions、2,089 terminal，并按不同机制形成匹配对。</p>
+<p>B.4 是 stub provider 上的真实 skill 配置构建与窗口 hooks：61 个真实技能用于冻结 replay，25–2,000 个合成技能用于预算扩展；BEAM 则审计约 20% reference rubrics，脚本轮次给出的是偏理想化的缓存上界。B.5 的 OSWorld 原始/优化完成与失败分别为 191/25、204/12，最后形成 175 个 usage-complete 对；PTC 历史 M3.1 轮次资源均值只覆盖 448 个 coding、114 个 GDPval matched completed first attempts。</p>
+<h4>C：开发集、留出集和任务复用</h4>
+<p>附录表 19 提醒我们，GDPval 的 63、8、25、220 任务是不同章节的 cohort，不是四个可直接相加的数据集。230-task benchmark 是从公开套件策划的 harness-heavy 子集；内部 coding、product coordination 和 kernel 套件也没有在同一公开仓库中给出完整任务与评估器。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="感知留出集结果"><table><caption>报告表 20 的关键留出证据；比值为 optimized/reference，括号内为 95% CI</caption><thead><tr><th scope="col">子集</th><th scope="col">请求比</th><th scope="col">token 比</th><th scope="col">分数或通过与 CI</th></tr></thead><tbody>
+<tr><td>WebArena 118 个 held-out templates（M3.1-Flash）</td><td>.53 [.48,.58]</td><td>.35 [.31,.41]</td><td>96 → 90；−5.1 pt [−11.0,+.8]，质量方向未分辨</td></tr>
+<tr><td>OSWorld 77 个 held-out tasks / 144 runs（M4）</td><td>.61 [.53,.69]</td><td>.56 [.47,.65]</td><td>68.6 → 71.2；+2.5 [−1.5,+7.0]</td></tr>
+<tr><td>WebArena 92 个与 WA60 共享模板</td><td>.57 [.52,.62]</td><td>.41 [.36,.47]</td><td>74 → 76；+2.2 [−6.5,+10.9]</td></tr>
+<tr><td>OSWorld 24 个诊断任务 / 45 runs</td><td>.46 [.37,.56]</td><td>.36 [.28,.47]</td><td>77.4 → 81.7；+4.2 [−6.4,+15.8]</td></tr>
+</tbody></table></div>
+<p>这些行支持“节省也出现在留出部分”，但样本小，不能称统计证明质量不变。表 20 的浏览器是 202 个 usage-complete M3.1 任务，桌面是 189 个完整 per-request M4 runs，和表 7 的 175 对不是同一资源口径。</p>
+<h4>D–E：实现阈值、冻结 build 与精确 token 账</h4>
+<p>D.1 直接给出工具与技能窗口的配置：direct-call 超过 64 或估计 schema 超过 \(\min(27500,.15window)\) 时整体 defer，PTC 用 \(.15window\)；两个核心指南保留全文描述，其他描述按 30 天半衰期使用分数与 \(\min(2\%window,5000)\) 预算填充。D.2 则给出八 harness 各自版本、上下文、compaction 和重试口径，已在 <a href="#n-28">§28</a> 对照。</p>
+<p>附录 E 的冻结 build 消融关闭 PTC，用 M4 max effort、10,000 次 task-cluster bootstrap、seed 20261112。WA60 每臂 60×2：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="WA60 因子消融"><table><caption>表 21：观察格式 × 指令长度</caption><thead><tr><th scope="col">观察 / 指令</th><th scope="col">通过 /120</th><th scope="col">raw token 比（对 Full/Long）</th><th scope="col">raw 效率增益</th></tr></thead><tbody>
+<tr><td>Full / Long</td><td>98</td><td>1.000</td><td>1.000</td></tr>
+<tr><td>Compact / Long</td><td>98（Δ0 [−5,+5]）</td><td>.730 [.644,.830]</td><td>1.371 [1.179,1.595]</td></tr>
+<tr><td>Full / Short</td><td>95（−2.50 [−8.33,3.33]）</td><td>.815 [.643,1.020]</td><td>1.189 [.942,1.495]</td></tr>
+<tr><td>Compact / Short</td><td>100（+1.67 [−3.33,6.67]）</td><td>.597 [.514,.674]</td><td>1.710 [1.459,2.046]</td></tr>
+</tbody></table></div>
+<p>E.2 的精确账允许复算。例如 Browser Full/Long 的 \(U+R+O=8,658,012+325,216,888+1,141,186=335,016,086\)，与表 25 完全一致；Compact/Long 为 244,395,372，本站计算比值 .72950，对应 .730。Compact/Short 的 .597 是相对 <b>Full/Long</b>，不是相对 Full/Short；这是读因子表最容易错的一处。DeepSeek browser program 的 106,318,436 对 Full 的 249,005,325，比值 .42698，对应正文 .427。</p>
+<h4>F：注意力速率与模型搭配的 cohort 边界</h4>
+<p>表 27 把成人非小说默读元分析的 238 wpm、168,960 人打字研究的 52 wpm、以及任务恢复研究作为参考范围；Example A 的 300 token/min、30 token/min、5 秒不是“真实开发者已被测得”的常数。表 28 指定日志字段、4 文件配额、hash 去重和 o200k_base，使代理指标至少可以被重建。</p>
+<p>F.2 的 111 任务来自 DeepSWE 25、GDPval 25、DRACO 14、BrowseComp 14、π-Bench 14、Terminal-Bench 2.1 10、ProgramBench 5、GAIA2 3、Async 1；每 arm 计划四轮，即 444，排除平台故障后有 434–442 个有效 task-rounds。行为 rubric 的 68、69、65 个评价交集各自回答不同问题，不能为了图更整齐而合并。角色反转 arm 使用单独 M4 judge endpoint，DeepSeek+DeepSeek 的 BrowseComp delivery-extraction 也未与其他 arm 完全统一。</p>
+<div class="note-warn"><b>附录提供的透明度本身就是结论的一部分。</b>你可以知道哪些数字是精确日志、哪些是估计、哪些来自旧 build、哪些没有预注册 margin；但公开仓库并不因此自动包含内部任务、全量日志和 verifier。阅读精度不能替代独立复现。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=46" target="_blank" rel="noopener">英文附录 A–F（PDF p.46–53）↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-30">30 相关工作与讨论：这篇报告真正新增的是哪一种视角（原文 §7–9）</h3>
+<div class="note-ask"><b>工具检索、KV 缓存、多 Agent、技能复用都不是新概念，这篇报告的差异化在哪里？</b>它把它们放到同一个“模型 + harness + 人的系统”中，要求每项优化回答改了哪个分母、由谁受益、质量是否仍被接受。</div>
+<p>与模型 serving 相比，<a href="vllm.html">vLLM / PagedAttention</a> 关注 KV 的物理块与并发，<a href="sglang.html">SGLang / RadixAttention</a> 关注共享前缀的复用；MiniMax Code 更上游，决定“同一个前缀能否保持”“工具声明是否该出现”“中间结果是否进入历史”。两者可以互补：harness 让字节稳定，serving 才把稳定性变成更低的计算成本。</p>
+<p>与工具检索和代码动作相比，它的重点不是单独提出 BM25 或 JavaScript，而是让检索、权限、PTC 和缓存窗口成为一条可运行链；与多 Agent 路由相比，它把人的 read/write/recap 明确入账，同时用 90/10 角色分工解释成本；与技能积累相比，它特别指出“已安装但未使用”也会在每请求产生持有税。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="跨层取舍"><table><caption>报告表 16：同一个杠杆为何可能伤害另一层</caption><thead><tr><th scope="col">动作</th><th scope="col">可能改善</th><th scope="col">可能恶化</th><th scope="col">必须同时报告</th></tr></thead><tbody>
+<tr><td>减少交付前验证</td><td>\(\tau\) 下降</td><td>返工增加、\(Y\) 下降</td><td>首次通过率、人的干预与 token</td></tr>
+<tr><td>分派独立任务会话</td><td>协调器上下文与 \(A_{recap}\) 下降</td><td>每个 worker 另付静态前缀，首次不共享协调器缓存</td><td>所有会话 token，而非只看协调器</td></tr>
+<tr><td>worker 改用 Flash</td><td>\(C_{cost}\) 下降</td><td>紧耦合任务质量下降</td><td>价格表、相对全 M4 成本、ΔQ</td></tr>
+<tr><td>减少向用户提问</td><td>\(A_{recap}\) 下降、\(\gamma\) 上升</td><td>意图漂移、\(Y\) 下降</td><td>\(\gamma,Y,Q\) 三项</td></tr>
+<tr><td>建设可复用能力</td><td>后续任务成本下降</td><td>前置 \(B+M\)，低频使用时 \(\Lambda<1\)</td><td>每个能力的 \(\Lambda,n^*\) 与复用率</td></tr>
+</tbody></table></div>
+<h4>六条限制，决定结论能走多远</h4>
+<ol>
+<li><b>价值代理：</b>\(W\) 是 verifier 接受，不是经济价值；权重全为 1，质量门会继承 verifier 的盲区，wall-clock 只间接进入。</li>
+<li><b>注意力是转换而非真人计时：</b>24 任务混合二元与连续分，模型搭配也没有同步测多轮真人注意力。</li>
+<li><b>Leverage 是结构分析：</b>285→12 是离线 prompt footprint，缺反事实节省、任务级复用与建设人分钟。</li>
+<li><b>预注册范围有限：</b>只有 Tool Search 和 79-task gate 预先固定 margin，其余主要是点估计或事后区间。</li>
+<li><b>开发重叠与摘要聚合：</b>WA60 与 WebArena 有 92/210 模板重叠，OSWorld 有 24/108 诊断重叠；部分结果来自评估摘要，跨 harness 为单快照。</li>
+<li><b>价格与构建会变：</b>多模型成本是当时费率，不含订阅折扣；历史 Flash 行跨客户端 build，不应永久化。</li>
+</ol>
+<p>对应的下一步是：把三层指标和质量门接进每次 release；用真人 dwell time 与切换记录校准注意力；逐能力记录建设成本并做配对反事实；冻结 harness build 后测真正的 \(I_k\) 与复杂度路由；把多会话返工链接起来，避免“失败得更早”被算成低成本成功。</p>
+<div class="note-warn"><b>最后的合理结论：</b>这篇报告最有价值之处不是宣称某个永久最优 harness，而是把“效率”变成可复算、可审计的工程对象。它的 Token 层证据最扎实，Attention 层是参数化代理，Leverage 层主要给出框架和持有成本推导。三层证据成熟度不同，不能把同一措辞当成同一证明强度。</div>
+<p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=38" target="_blank" rel="noopener">英文原文 §7–9 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-impact">后来怎么样了：从报告指标到可检查的公开实现</h3>
+<div class="note-ask"><b>这份报告之后，哪些内容已经可以公开核查？</b>最直接的后续不是某个更高分，而是官方公开源码与中文报告，使工具发现、程序调用、缓存窗口、协调器与能力生命周期不再只存在于论文描述。</div>
+<p>报告于 2026-12-08 通过官方仓库的文档提交公开发布；本页阅读的固定 commit <code>8928e54</code> 又加入官方简体中文版报告，根包版本为 0.8.5。它仍是内部 monorepo 的公开投影，不能据此推断内部训练、评估平台或所有产品能力都已开源。</p>
+<p>对读者更实用的迁移方式是：先记录自己 Agent 的 \(N,L_j,\kappa_j,o_j\)，再画式 (5) 的账单；选择一个可控机制做配对实验；用同一 verifier 检查质量；最后才决定是否需要协调器或更多插件。不要从“安装一百个技能”开始，再从账单里寻找理由。</p>
+<div class="note-warn"><b>后续公开不等于独立验证：</b>源码让我们能核对实现，却不能反向证明报告中的分数、真人节时或净杠杆已被第三方复现。这些结论仍受各自实验边界约束。</div>
+</section>
+
+</div>
+
+<h2 id="authors">作者与贡献者</h2>
+<p class="w-note">报告署名是团队 <b>MiniMax Code</b>，机构为 MiniMax。附录 A 只提供按字母排序的贡献者，不说明个人分工，因此不推断个人职位或贡献。</p>
+<div class="author-cards"><div class="author-card"><b>MiniMax Code Team</b><div class="aff">MiniMax</div>官方报告与 MiniMax Code 开源实现的作者团队；报告联系邮箱为 MiniMaxCode@minimax.io。</div></div>
+<details><summary>展开附录 A 的贡献者名单（按原文顺序）</summary><p>Bowen Mao, Canyu Cai, Chenhao Zhang, Chunfu Zhou, Dian Li, Dongyang Lian, Fanjing Luo, Guang Zheng, Hanyu Wang, Haotian Long, Hezijian Xiao, Honglin Wang, Hongyan Li, Jiachen Yu, Jiahao Zheng, Jue Dong, Junjie Yan, Kewei Li, Li Xiong, Lirui Wang, Minlong Zhou, Peng Yu, Qihua Han, Qiyue Sun, Shijie Xie, Shuangyuan Wang, Sijie Tong, Tao He, Wenhui Gu, Xiaojie Wu, Xiaoyu Que, Xihao Song, Yan Zhang, Yixuan Diao, Yonghong Duan, Yuan He, Yuan Li, Yuping Guo, Yuting Tao, Zhen Wang, Zhixuan Li, Zijie Han.</p></details>
+
+<h2 id="impact">公开情况与影响力</h2>
+<ul>
+<li><b>发表形态</b>：MiniMax 官方 GitHub 仓库中的技术报告；本页没有为其登记 arXiv ID，因此不使用 Semantic Scholar 引用快照。</li>
+<li><b>开源</b>：<a href="https://github.com/MiniMax-AI/minimax-code" target="_blank" rel="noopener">MiniMax-AI/minimax-code</a> 使用 MIT license；GitHub API 在本页核查日 2026-12-09 返回 2,534 stars。星标只是采用信号，不是性能证据。</li>
+<li><b>工程公开范围</b>：TUI、headless CLI、in-process runtime、工具与协调相关实现可静态核查；模型训练、内部 benchmark 数据、全量日志和评估基础设施没有随这份公开投影完整给出。</li>
+</ul>
+
+<h2 id="more">延伸阅读</h2>
+<ul>
+<li><a href="overview-agent-harness.html">编码 Agent 与 Harness 工程：分类总览</a></li>
+<li><a href="vllm.html">vLLM / PagedAttention：KV cache 的块管理与调度</a></li>
+<li><a href="sglang.html">SGLang / RadixAttention：共享前缀缓存怎样进入 serving</a></li>
+<li><a href="https://github.com/MiniMax-AI/mcode-stack" target="_blank" rel="noopener">MiniMax Code Stack：官方工程技能与审查工作流 ↗</a></li>
+<li><a href="../index.html">返回论文书架</a></li>
+</ul>
+
+<p class="license-note">本页为本站撰写的中文精读，不是报告全文翻译。报告页标注 © 2026 MiniMax. All rights reserved；原图仅按原图号截取用于对应研究评论并链接来源，未见图片另行开放许可。官方代码依其 MIT license 阅读与摘录，第三方组件保留各自许可。数字与结论以<a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf" target="_blank" rel="noopener">固定版本英文报告</a>为准；源码链接固定 commit 与行号。本站推算均已标注，未执行真实 M4 推理或 benchmark 复现。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

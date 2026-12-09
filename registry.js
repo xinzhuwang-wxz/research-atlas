@@ -692,6 +692,19 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "agent-harness",
+      "title": "编码 Agent 与 Harness 工程",
+      "short": "Agent Harness",
+      "overview": "papers/overview-agent-harness.html",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "研究模型之外的执行环境：工具发现、程序调用、上下文与前缀、任务协调、人的注意力，以及技能和插件的复用成本。",
+      "reading_order": ["minimax-code"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6056,6 +6069,28 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/test-batchnorm.html",
       "tldr": "BatchNorm 在训练时用 mini-batch 统计归一化并学习缩放和偏移，推理时固定总体统计；原论文用 internal covariate shift 解释加速，后续研究则把主要机制转向优化面平滑，算法贡献与因果解释需要分开。",
       "tags": ["流程验收", "BatchNorm", "优化", "非 Transformer"]
+    },
+    {
+      "id": "minimax-code",
+      "track": "agent-harness",
+      "kind": "paper",
+      "lane": "",
+      "title": "MiniMax Code",
+      "full_title": "MiniMax Code: Harness Engineering for Agent Efficiency",
+      "authors": ["MiniMax Code"],
+      "org": "MiniMax",
+      "date": "2026-12",
+      "venue": "MiniMax 技术报告（GitHub）",
+      "links": [
+        { "label": "英文技术报告", "url": "https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf" },
+        { "label": "官方中文报告", "url": "https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report_ZH.pdf" },
+        { "label": "官方源码（固定 commit）", "url": "https://github.com/MiniMax-AI/minimax-code/tree/8928e540d8533886f13cb78687616591cc50fe4c" },
+        { "label": "MiniMax Code Stack", "url": "https://github.com/MiniMax-AI/mcode-stack" }
+      ],
+      "page": "papers/minimax-code.html",
+      "reading": "papers/minimax-code.html",
+      "tldr": "同一 M4 在八个编码 harness 上呈现近三倍 token 成本差。报告用 Token、Attention、Leverage 三层效率组织工具检索、程序调用、前缀窗口、压缩、Bunny 协调与能力复用；本页推导全部 18 条公式，并沿固定 commit 精读核心源码与实验边界。",
+      "tags": ["编码 Agent", "Harness", "Tool Search", "PTC", "Bunny", "效率评测", "源码精读"]
     },
     {
       "id": "abot-world-0-5",

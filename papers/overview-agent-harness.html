@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编码 Agent 与 Harness 工程：路线总览</title>
+<meta name="description" content="从模型能力走向交付成本：理解编码 Agent 的工具、上下文、协调与复用，以及怎样用质量和资源共同验收一个 harness。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="overview" data-track="agent-harness">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">路线总览 · Agent Harness</div>
+  <h1>从“模型能不能做”到“系统怎样经济地交付”</h1>
+  <p class="en-title">Coding Agents &amp; Harness Engineering</p>
+  <div class="paper-pills"><a class="pill" href="../index.html">回到论文书架</a><a class="pill" href="minimax-code.html">先读 MiniMax Code 精读</a></div>
+  <p class="w-note" style="margin-top:6px">本分类当前从 MiniMax Code 的技术报告与公开源码出发；总览建立问题地图，不把单篇论文当成整个领域的完整历史。</p>
+</div>
+<h2 id="notes">路线总览</h2>
+<div id="notes-body">
+<section class="note">
+<h3 id="n-0">0 导读：模型外还有一整套生产系统</h3>
+<p>编码 Agent 的大模型接收提示、工具定义和历史，再输出文字或工具调用。真正让它完成工作的，还包括文件权限、工具发现、上下文管理、程序执行、会话调度、交付检查与持久状态。这套模型外的结构统称为 harness。</p>
+<p>同一个 checkpoint 可以因为 harness 不同而拥有不同成本、返工次数和使用方式。<a href="minimax-code.html">MiniMax Code 报告</a>把这个问题拆成机器 token、人的注意力和可复用能力三层。本页回答三个导航问题：这些层分别省什么，机制怎样拼装，证据怎样才足够。</p>
+<div class="dia"><div class="dia-title">图 1 · 从模型输出到被接受的交付</div><div class="dia-flow"><span class="dia-box enc">模型 checkpoint<small>语言、推理、工具使用能力</small></span><span class="dia-arrow">→</span><span class="dia-box act">Harness<small>工具、上下文、权限与循环</small></span><span class="dia-arrow">→</span><span class="dia-box tgt">任务轨迹<small>模型请求、工具结果与状态</small></span><span class="dia-arrow">→</span><span class="dia-box reg">Verifier + 人<small>质量、成本与是否接受</small></span></div><div class="dia-note">本站示意图。效率是模型与 harness 的联合属性，不是只看模型权重。</div></div>
+</section>
+<section class="note">
+<h3 id="n-1">1 核心问题：成本由谁支付，发生在哪一层</h3>
+<div class="note-ask"><b>为什么“分数差不多”不代表两个 Agent 一样好用？</b>因为完成同样工作所需的机器输入、人类监督与重复建设可能差很多。只有把成本按稀缺资源拆开，才知道优化真正作用于哪里。</div>
+<div class="note-pre"><b>先补一个记账原则：</b><p>分子是被验收的工作，不是生成的 token；分母包括失败与共享开销。任何优化都要同时回答“工作是否仍被接受”，否则提前失败也会显得便宜。</p></div>
+<div class="dia"><div class="dia-title">图 2 · 三本不能混加的资源账</div><div class="dia-row"><span class="lbl">Token</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">未缓存输入</span><span class="dia-seg w" style="flex:1">缓存读取</span><span class="dia-seg cmp" style="flex:1">模型输出</span></div></div><div class="dia-row"><span class="lbl">Attention</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">读结果与证据</span><span class="dia-seg w" style="flex:1">写指令与纠正</span><span class="dia-seg res" style="flex:1">切换与恢复上下文</span></div></div><div class="dia-row"><span class="lbl">Leverage</span><div class="dia-track"><span class="dia-seg frag" style="flex:1">建设 B + 维护 M</span><span class="dia-seg kv" style="flex:1">复用节省 nΔ</span><span class="dia-seg res" style="flex:1">持续持有税</span></div></div><div class="dia-note">分段只用于组织概念，长度不代表实测比例。token、分钟与不同模型的价格必须各自成账。</div></div>
+<p>Token 层可以从每请求的未缓存输入、缓存读、输出和请求数重建；Attention 层关注读、写和会话返回；Leverage 层问一项能力是否被复用得足够多。三层会互相传递，也可能互相冲突，例如少问用户可能减少切换，却增加错误方向的返工。</p>
+</section>
+<section class="note">
+<h3 id="n-2">2 机制怎样演化：从工具列表到有状态的协调系统</h3>
+<div class="note-ask"><b>为什么 Agent 不能只靠“把所有工具都告诉模型”？</b>工具一多，schema 会挤占每个请求；步骤一多，历史会反复膨胀；任务一多，人还要充当调度器。每个阶段都在修复上一阶段留下的成本。</div>
+<div class="dia"><div class="dia-title">图 3 · 机制演化的因果顺序</div><div class="dia-row"><span class="lbl">直接工具调用</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">模型选工具</span><span class="dia-seg w" style="flex:1">宿主执行一次</span><span class="dia-seg res" style="flex:1">schema 与结果回到历史</span></div></div><div class="dia-row"><span class="lbl">按需与程序化</span><div class="dia-track"><span class="dia-seg kv" style="flex:1">检索工具</span><span class="dia-seg w" style="flex:1">程序内循环与过滤</span><span class="dia-seg cmp" style="flex:1">只回传结论</span></div></div><div class="dia-row"><span class="lbl">跨任务协调</span><div class="dia-track"><span class="dia-seg act" style="flex:1">独立任务 session</span><span class="dia-seg w" style="flex:1">队列与约束 ledger</span><span class="dia-seg kv" style="flex:1">报告合批与验收</span></div></div><div class="dia-row"><span class="lbl">能力复用</span><div class="dia-track"><span class="dia-seg reg" style="flex:1">技能 / 插件 / Mini App</span><span class="dia-seg kv" style="flex:1">跨任务共享</span><span class="dia-seg res" style="flex:1">仍须支付持有成本</span></div></div><div class="dia-note">这是一条问题驱动的组织顺序，不宣称所有产品都严格按同一日期演进。</div></div>
+<p><a href="minimax-code.html#n-11">Tool Search</a> 把完整 schema 变成按需检索，<a href="minimax-code.html#n-13">PTC</a> 让程序承担重复执行，<a href="minimax-code.html#n-19">Bunny</a> 再把每个任务隔进自己的 session。复用机制则把反复成功的流程变成技能或插件，同时需要用缓存友好的目录控制持有成本。</p>
+</section>
+<section class="note">
+<h3 id="n-3">3 方法对比：不同工作到底该用哪种结构</h3>
+<div class="note-ask"><b>多 Agent、程序调用和插件生态是不是越多越好？</b>不是。它们分别解决不同瓶颈，并带来新的固定成本；任务结构决定是否值得。</div>
+<div class="dia"><div class="dia-title">图 4 · 四种工作形态的选择地图</div><div class="dia-cols"><div class="dia-box enc"><b>单会话直接工具</b><small>任务短、工具少、上下文紧耦合；省掉额外运行时和协调前缀</small></div><div class="dia-box tgt"><b>PTC / 页面程序</b><small>重复读取、批量处理、需要过滤中间结果；少往返但增加程序时间</small></div><div class="dia-box act"><b>协调器 + 独立任务</b><small>任务可并行、验收标准明确；少切换但增加 session 启动与审查成本</small></div><div class="dia-box reg"><b>技能 / 插件 / Mini App</b><small>同一工作流跨任务重复；复用足够多才抵消建设、维护与持有税</small></div></div><div class="dia-note">这是一张决策图，不是四种方法在所有任务上的性能排名。</div></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Harness 机制比较"><table><caption>比较对象必须写清“对照、固定变量、资源口径与失败条件”</caption><thead><tr><th scope="col">选择</th><th scope="col">主要杠杆</th><th scope="col">容易忽略的代价</th><th scope="col">精读入口</th></tr></thead><tbody>
+<tr><td>按需工具检索</td><td>声明项 \(D_j\)</td><td>检索延迟、错误召回、额外交互</td><td><a href="minimax-code.html#n-11">Tool Search 与 BM25</a></td></tr>
+<tr><td>程序化调用</td><td>请求数 \(N\) 与历史增量 \(g\)</td><td>沙盒时间、程序调试、部分任务质量</td><td><a href="minimax-code.html#n-13">QuickJS 与 host executor</a></td></tr>
+<tr><td>压缩 + 检索</td><td>历史 \(H_j\)</td><td>总结丢失、后台调用另计成本</td><td><a href="minimax-code.html#n-16">checkpoint 与工作状态</a></td></tr>
+<tr><td>多会话协调</td><td>切换与返工</td><td>独立前缀、调度与审查成本</td><td><a href="minimax-code.html#n-19">Bunny 任务图</a></td></tr>
+</tbody></table></div>
+</section>
+<section class="note">
+<h3 id="n-4">4 与 serving 的关系：harness 省钱，不等于 GPU 已经省完</h3>
+<div class="note-ask"><b>前缀缓存、KV 分页和 Agent 的上下文管理是不是同一件事？</b>不是。前者位于模型推理引擎，后者决定每次给引擎什么字节；二者通过前缀和缓存命中率连接起来。</div>
+<p><a href="vllm.html">vLLM</a> 把逻辑 KV 块映射到物理显存，并通过调度与共享降低内存浪费；<a href="sglang.html">SGLang</a> 用 RadixAttention 复用多个 LM 调用共享的前缀。MiniMax Code 的窗口冻结则让工具目录和 system prompt 不中途变化，使 serving 层有机会命中缓存。</p>
+<div class="dia"><div class="dia-title">图 5 · 从会话布局到 GPU 的跨层路径</div><div class="dia-flow"><span class="dia-box enc">稳定的 system / tools<small>Harness</small></span><span class="dia-arrow">→</span><span class="dia-box tgt">byte-identical prefix<small>请求组装</small></span><span class="dia-arrow">→</span><span class="dia-box act">prefix / radix cache<small>Serving</small></span><span class="dia-arrow">→</span><span class="dia-box reg">少重复 prefill<small>仍要支付缓存读取与调度</small></span></div><div class="dia-note">“逻辑上相同”还不够；通常需要字节前缀真正相同。缓存命中不是免费，也不替代对输出和请求数的管理。</div></div>
+<p>反过来，GPU 更快并不会自动减少人的阅读，也不会让一个从不复用的插件回本。跨层优化必须分别验证收益，而不是把下层吞吐直接当成上层效率。</p>
+</section>
+<section class="note">
+<h3 id="n-5">5 结果的份量：同一张表里也可能是不同强度的证据</h3>
+<div class="note-ask"><b>怎样避免把一句“更高效”读得过强？</b>先看比较是否控制了模型与任务，再看分母、质量门、预注册 margin 和真人参与情况。</div>
+<div class="dia"><div class="dia-title">图 6 · 从机制证据到产品结论的阶梯</div><div class="dia-flow"><span class="dia-box enc">请求重放<small>字节、长度、缓存前缀</small></span><span class="dia-arrow">→</span><span class="dia-box tgt">冻结 build 消融<small>隔离单个机制</small></span><span class="dia-arrow">→</span><span class="dia-box act">完整任务对照<small>质量、token、请求与失败</small></span><span class="dia-arrow">→</span><span class="dia-box reg">真人 / 团队研究<small>真实注意力、复用与长期维护</small></span></div><div class="dia-note">越往右越接近最终使用价值，但成本与混杂因素也越多。前一层不能冒充后一层。</div></div>
+<p>在 <a href="minimax-code.html#n-10">MiniMax Code 的质量门</a>里，只有 Tool Search 和 79-task release gate 预注册非劣 margin；PTC 的 GDPval 分数下降，注意力来自文字转换而非真人计时，Leverage 尚缺配对反事实。正确做法不是抛弃这些结果，而是把它们放在合适的证据层级。</p>
+<div class="note-warn"><b>“区间跨零”不等于证明相同，“Pareto 前沿”也不等于所有指标等价。</b>前沿只是说没有其他观察点同时质量更高且成本更低；具体选择仍取决于你愿意为质量、金钱与人分钟付什么。</div>
+</section>
+<section class="note">
+<h3 id="n-6">6 开放问题：一个团队怎样验收自己的 Agent</h3>
+<div class="note-ask"><b>如果要改造一个现有编码 Agent，应该先改提示词还是先加多 Agent？</b>都不应该先做。先采集一份能覆盖失败与共享成本的日志，找到最大的账单项，再选机制。</div>
+<div class="dia"><div class="dia-title">图 7 · 可复用的验收闭环</div><div class="dia-flow"><span class="dia-box enc">固定任务与 verifier<small>预注册质量门</small></span><span class="dia-arrow">→</span><span class="dia-box tgt">记录全量资源<small>失败也计成本</small></span><span class="dia-arrow">→</span><span class="dia-box act">单机制配对<small>保留负面结果</small></span><span class="dia-arrow">→</span><span class="dia-box pred">跨模型与留出集<small>检查收益是否迁移</small></span><span class="dia-arrow">→</span><span class="dia-box reg">持续复用 / 撤回<small>能力也要回本</small></span></div><div class="dia-note">这对应 MiniMax Code 的两速迭代、配对 bootstrap 与能力摊销思想，但具体阈值应由自己的任务预先决定。</div></div>
+<p>最小可行日志包括请求数、普通输入、缓存读、输出、重试、验收分与人的主动操作。若研究协调器，还要记录会话返回与跨任务转发；若研究技能，则要有独立任务级复用和“有/无该能力”的反事实。只记录安装量和调用量，无法证明净杠杆。</p>
+</section>
+<section class="note">
+<h3 id="n-7">7 阅读路径：先会算账，再看机制，最后审证据</h3>
+<p>当前分类的主读文是 <a href="minimax-code.html">MiniMax Code：Harness Engineering for Agent Efficiency</a>。建议先读 <a href="minimax-code.html#n-0">导读</a> 和 <a href="minimax-code.html#n-3">效率定义</a>，再按你遇到的瓶颈进入 Tool Search、PTC、压缩、Bunny 或 Leverage。每一节都把原图、公式、真实源码和实验边界放在一起。</p>
+<div class="dia"><div class="dia-title">图 8 · 推荐路径</div><div class="dia-flow"><span class="dia-box enc">式 (1)–(5)<small>成本与重复上下文</small></span><span class="dia-arrow">→</span><span class="dia-box tgt">Token 源码<small>工具、PTC、缓存与感知</small></span><span class="dia-arrow">→</span><span class="dia-box act">式 (6)–(17)<small>协调、注意力与复用</small></span><span class="dia-arrow">→</span><span class="dia-box reg">式 (18) + 附录<small>样本、分母、质量与未决问题</small></span></div><div class="dia-note">如果关心推理引擎，再转读 vLLM 和 SGLang；它们是相关下层机制，不是本分类中已被 MiniMax 证明的替代方案。</div></div>
+</section>
+</div>
+<h2 id="papers">本类全部精读</h2>
+<p class="notes-intro">下面的列表由书架数据自动生成；新增文章会随注册表出现在这里。</p>
+<div data-paper-list></div>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="vllm.html">vLLM / PagedAttention</a></li><li><a href="sglang.html">SGLang / RadixAttention</a></li><li><a href="../index.html">论文书架</a></li></ul>
+<p class="license-note">本页是本站撰写的路线导览；机制、数字与限制以对应精读页、原始论文和官方源码为准。示意图不表示实测比例。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 路线总览</footer>
+</body>
+</html>
