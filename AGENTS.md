@@ -35,6 +35,7 @@ scripts/serve.py                 local preview server
 ## 论文精读页（固定做法）— the default way to add a paper
 
 写、独立重写或验收论文精读页时，先加载项目技能 [research-atlas-skill](.agents/skills/research-atlas-skill/SKILL.md)，由它串联下面的固定做法、模板、参考文章和验收流程。
+技能实体放在 `skills/research-atlas-skill/`；`.agents/skills/research-atlas-skill` 是仓库内相对软链，避免 GitHub Pages 打包时跟随站外绝对路径。
 
 The user approved `papers/vllm.html` as the template (2026-10-19). **Every new paper gets a reading page of this form.
 No full translation**: the vLLM page keeps the translation it already has, but new pages are notes only.
