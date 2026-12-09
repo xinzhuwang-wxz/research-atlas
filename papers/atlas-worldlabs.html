@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas：从重建到生成的自回归视角合成</title>
+<meta name="description" content="World Labs Atlas 73 页全文与附录 A–K 精读：自回归 rectified flow、RICE 证明、RoPE 频段、尺度锚、训练与蒸馏、Atlas-3D、FLOPs 推导和全部实验。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script><script defer src="metrics.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script><script defer src="../assets/js/atlas.js"></script><script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="view-synthesis" data-node="atlas-worldlabs">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+<marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+<marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+<marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+<marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+<marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+<marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout"><nav class="toc" aria-label="目录"></nav><main class="content">
+<div class="paper-head">
+<div class="kicker">论文精读 · 视角合成与三维重建 · World Labs 技术报告</div>
+<h1>Atlas：把世界写成一串带相机与时间的视图</h1>
+<p class="en-title" lang="en">Atlas: Autoregressive View Synthesis from Reconstruction to Generation</p>
+<div class="paper-authors" lang="en">Atlas Team</div>
+<div class="paper-affil">World Labs；Keunhong Park、Justin Johnson、Ben Mildenhall 为 Project Leads，Li Fei-Fei 为 Scientific Leadership。完整分组名单见页末。</div>
+<div class="paper-pills"><a class="pill" href="https://worldlabs.ai/papers/atlas.pdf" target="_blank" rel="noopener">73 页原始 PDF ↗</a><a class="pill" href="https://worldlabs.ai/blog/atlas-paper" target="_blank" rel="noopener">官方解读与演示 ↗</a></div>
+<div class="paper-stats" data-stats></div>
+<div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+<p class="w-note">本页固定阅读 2026-12-08 更新的 PDF（SHA-256 <code>b48a4ac2…e9ead345917</code>）。原文暂未给出有效 arXiv 编号；官方称代码和权重计划 2027 年初发布。阅读状态只保存在你的浏览器。</p>
+</div>
+<h2 id="notes">全文与附录精读</h2>
+<p class="notes-intro">先按正文建立完整叙事，再依次精读附录 A–K。每条的阅读顺序是“它回答正文什么问题 → 需要哪些背景 → 公式怎样一步步得到 → 图和实验怎样验证 → 哪些地方不能过度推断”。标“推导补全”或“推算”的内容是本站为消除跳步所作的计算，不冒充原文新增结果。</p>
+<div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读：不是两个模型，而是约束多少不同</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么“重建真实世界”和“想象新世界”可以用同一个模型？Atlas 用哪些数学对象把二者接起来？</div>
+<p>密集重建给模型许多已拍摄视图，目标画面的大部分已被输入约束；文本生成只给一句描述，许多世界都合理。Atlas 不把二者看成不相干任务，而把它们放到同一条“输入约束由强到弱”的光谱上。模型每次生成一个带相机、时间和内容的新视图，生成结果又成为后续视图的条件。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-01-spectrum.png" alt="Atlas 原文图 1：密集重建、稀疏重建和文本生成位于同一光谱" width="1120" height="390"></div><figcaption><b>原文图 1。怎么看：</b>蓝色是输入，橙色是输出。左侧 64 张图把世界约束得很紧；中间只有一张图，未观察区域需要生成；右侧从文本出发，自由度最大。三列共享同一个条件概率写法，只是条件内容不同。<a href="https://worldlabs.ai/papers/atlas.pdf#page=1" target="_blank" rel="noopener">PDF 第 1 页 ↗</a></figcaption></figure>
+<p><b>读者契约：</b>读完本页，你应能从链式法则推出式 (1)，从直线路径推出 x-prediction 与速度损失，从齐次变换证明 RICE 的 SE(3) 不变性和 null camera 的间隔，手算 RoPE 活跃频段、尺度增强、深度损失与 FLOPs，并能解释每类实验究竟支持哪一个机制。</p>
+<div class="table-wrap"><table><caption>全文公式地图；附录不是离题材料，而是正文主张的证明与实现层</caption><thead><tr><th scope="col">主线</th><th scope="col">关键公式</th><th scope="col">掌握后能做什么</th></tr></thead><tbody>
+<tr><td>任务与生成</td><td>(1)、(B1)–(B3)</td><td>把任意输入输出组织成序列，并从 x-prediction 推出速度损失</td></tr>
+<tr><td>空间条件</td><td>(A1)–(A5)</td><td>解释并行层、RICE 不变性、缺失相机、RoPE 与尺度</td></tr>
+<tr><td>重建协议</td><td>(E1)–(E3)</td><td>复现输入视图怎样被无测试像素地贪心地选出</td></tr>
+<tr><td>显式 3D</td><td>(G1)–(G3)</td><td>理解置信度、邻域梯度、渲染损失和异常值限幅</td></tr>
+<tr><td>公平成本</td><td>(H1)–(H6)</td><td>从矩阵尺寸重建训练 FLOPs，解释 teacher forcing 的真实代价</td></tr>
+<tr><td>证据边界</td><td>附录 I–K 的指标定义</td><td>读懂多样性、时空控制、预训练扩展及非单调结果</td></tr>
+</tbody></table></div>
+</section>
+<section class="note"><h3 id="n-1">1 引言与相关工作：为什么选择“视图”而不是固定 3D 表示</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>NeRF、3D Gaussian、点云和网格都能表达世界，Atlas 为什么仍把图像序列作为统一接口？</div>
+<p>固定 3D 表示便于渲染和几何计算，却要求模型先选择一种归纳偏置，还常需要 3D 监督或逐场景优化。Atlas 直接学习带位姿的视图分布，使普通图片和视频也能成为训练数据；需要显式几何时，再由 Atlas-3D 输出深度和 Gaussian。它不是声称 3D 表示无用，而是把“通用学习接口”和“下游渲染格式”分开。</p>
+<p>与逐场景 NeRF/3DGS 相比，它把跨场景学到的先验用于稀疏输入；与纯前馈回归器相比，它用扩散保留多个合理答案；与联合双向多视图扩散相比，它用块因果换取 KV cache 和任意生成顺序。附录 D 会把这些路线再逐一对应。</p>
+<div class="note-warn"><b>边界：</b>“views are all you need”是研究主张，不是所有任务都不需要深度、力、动作或显式状态。本文的交互结论也有限：附录 D 明确说当前 Atlas 需要预先知道相机路径，并未研究实时动作响应。</div>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=2" target="_blank" rel="noopener">正文 §1–2，PDF 第 2 页 ↗</a></p></section>
+<section class="note"><h3 id="n-2">2 任务即序列：式 (1) 只是链式法则，但决定了系统边界</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>文本到视图、稀疏重建、深度估计这些任务怎样不改模型，只改输入输出顺序？</div>
+<div class="note-pre"><b>先补背景：block 和条件概率。</b><p>一个 block 可以是一条文本、一组尺度锚，或一张图/深度图。不同 block 的 token 数可以不同。前 \(N\) 个 block 是已知输入，后 \(M\) 个是待生成输出；\(b_{1:i-1}\) 表示第 \(i\) 块之前的全部可用条件。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-02-sequences.png" alt="Atlas 原文图 2：图像、文本和深度通过不同序列组成不同任务" width="570" height="365" loading="lazy"></div><figcaption><b>原文图 2。怎么看：</b>蓝框输入、橙框输出。第一行给一张图生成新视角；第二行给文本；第三行给深度和文本生成外观；第四行给 RGB 输出深度。改变的是序列组成，不是主干网络。<a href="https://worldlabs.ai/papers/atlas.pdf#page=3" target="_blank" rel="noopener">PDF 第 3 页 ↗</a></figcaption></figure>
+<div class="formula">$$p(\mathbf b_{N+1:N+M}\mid\mathbf b_{1:N})=\prod_{i=N+1}^{N+M}p(\mathbf b_i\mid\mathbf b_{1:i-1}).\tag{1}$$</div>
+<p><b>推导补全：</b>先把 \(N+1\) 到 \(N+M\) 的输出联合变量记为 \(Y_1,\ldots,Y_M\)。概率链式法则给出 \(p(Y_1,\ldots,Y_M\mid C)=p(Y_1\mid C)\prod_{j=2}^{M}p(Y_j\mid C,Y_1,\ldots,Y_{j-1})\)，其中 \(C=b_{1:N}\)。再规定已经生成的输出会追加到条件里，即 \(C,Y_1,\ldots,Y_{j-1}=b_{1:N+j-1}\)，就得到式 (1)。没有使用“各输出独立”的假设；恰恰相反，后面的输出显式依赖前面的输出。</p>
+<p>这个选择带来两个直接后果：可以只生成一个新视图，也可连续生成任意多个；但顺序误差可能积累。Atlas 后文用任意顺序和层级 rollout 降低后者，而不是消除它。</p>
+</section>
+<section class="note"><h3 id="n-3">3 自回归 rectified flow：为什么网络预测 x，却能训练速度</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>扩散/rectified flow 中的 \(x,\epsilon,z_t,t,v\) 各是什么？\(\hat v=(z_t-\hat x)/t\) 从哪来？</div>
+<div class="note-pre"><b>先补背景：把生成看成从噪声走到数据。</b><p>令 \(x\) 是干净 latent，\(\epsilon\sim\mathcal N(0,I)\) 是高斯噪声，\(t=0\) 表示干净、\(t=1\) 表示纯噪声。直线路径 \(z_t=(1-t)x+t\epsilon\) 同时给出一个可微的插值。对 \(t\) 求导，真实瞬时速度就是 \(v=dx_t/dt=\epsilon-x\)。</p></div>
+<div class="formula">$$z_t=(1-t)x+t\epsilon,\qquad z_t=x+t(\epsilon-x)=x+tv.$$</div>
+<p>若网络输出干净数据估计 \(\hat x=f_\theta(z_t,t,b_{1:i-1})\)，就把上式的 \(x,v\) 换成估计值：\(\hat v=(z_t-\hat x)/t\)。这不是另一个神秘参数化，而是同一个直线方程的代数变形。</p>
+<p><b>跳步补全：</b>由 \(z_t-\hat x=(1-t)x+t\epsilon-\hat x\)，除以 \(t\) 后减去 \(v=\epsilon-x\)：</p>
+<div class="formula">$$\begin{aligned}\hat v-v&=\frac{(1-t)x+t\epsilon-\hat x}{t}-(\epsilon-x)\\&=\frac{(1-t)x-\hat x}{t}+x=\frac{x-\hat x}{t}.\end{aligned}$$</div>
+<p>所以“预测干净 latent 的均方误差”除以 \(t^2\) 就是“预测速度的均方误差”。附录 B 的 \(t_{\min}=0.05\) 是为了防止 \(t\to0\) 时除以零，并改变很小时间步的相对权重。</p>
+<div class="note-warn"><b>别混淆方向：</b>这里 \(t\) 从 1 采样到 0，所以数值积分使用负方向或递减时间步；论文写“integrates from 1 to 0”已经包含方向。单看 \(\hat v\) 公式不会告诉你具体离散步长，实际推理由附录 A.5 与 B.5 的调度决定。</div>
+</section>
+<section class="note"><h3 id="n-4">4 块因果与 teacher forcing：训练时必须让历史是干净的</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>既然训练时可以一次看到整段，为什么还要复制 clean/noisy 两份？KV cache 为什么只允许块因果？</div>
+<p>推理时，第 \(i\) 块仍是带噪目标，但第 \(1:i-1\) 块已经生成并以 \(t=0\) 写入缓存。Diffusion forcing 却让当前块读取带噪历史，训练与推理的信息质量不同。Atlas 的 double-sequence teacher forcing 同时保留 clean 与 noisy 副本，让 noisy query 只读更早 clean 块和自己的 noisy 块。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-03-attention-masks.png" alt="Atlas 原文图 3：推理、diffusion forcing 和双序列 teacher forcing 的注意力掩码" width="550" height="620" loading="lazy"></div><figcaption><b>原文图 3。怎么看：</b>行是 query、列是 key，蓝色为输入，纯橙为 clean，斜线为 noisy。(b) 的 noisy 行能读更早 noisy 块；(c) 的 noisy 行只读更早 clean 块和自身。顶部推理完成后追加干净块，正是缓存更新规则。<a href="https://worldlabs.ai/papers/atlas.pdf#page=3" target="_blank" rel="noopener">PDF 第 3 页 ↗</a></figcaption></figure>
+<p>若使用全双向注意力，后续块会改变前面块的 K/V，已缓存内容就必须重算。块因果保证“过去的表示不依赖未来”，因此每块只需写一次 clean K/V。代价是放弃联合双向去噪可能带来的更高质量；表 5 的全双向 LPIPS 为 .280，teacher forcing 为 .311，diffusion forcing 为 .319。</p>
+<div class="note-warn"><b>实验口径：</b>这三个数来自 5B 消融和近似匹配的训练 FLOPs，不是 14B 最终模型的横向对比。双向结果是质量上界参考，不是同等部署能力下的免费提升。</div>
+</section>
+<section class="note"><h3 id="n-5">5 生成顺序：从顺序外推变成关键帧之间的插值</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>同一组目标相机为什么能按不同顺序生成？层级 rollout 为什么比滑动窗口更能抵抗长序列漂移？</div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-04-rollouts.png" alt="Atlas 原文图 4：顺序、位反转和层级关键帧三种生成顺序" width="570" height="350" loading="lazy"></div><figcaption><b>原文图 4。怎么看：</b>A 是已知输入。位反转先走相距很远的点，再补中间；层级先确定 D、G 等关键帧，再分段补 B/C 与 E/F。这样当前块两侧都有约束，且各段不必共享递推误差。<a href="https://worldlabs.ai/papers/atlas.pdf#page=4" target="_blank" rel="noopener">PDF 第 4 页 ↗</a></figcaption></figure>
+<p>位反转八帧的顺序是 \(0,4,2,6,1,5,3,7\)。它先覆盖全局，再插值细节。层级策略先生成均匀分布的关键帧并永久保留其缓存，再生成相邻关键帧之间的段；当前视图读取输入、全部关键帧和本段此前视图。附录 A.5 会用缓存写入次数和实际时间解释为什么这不只是“换个顺序”。</p>
+</section>
+<section class="note"><h3 id="n-6">6 RICE：把相机条件放进每对 token 的相对几何</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么把世界坐标射线直接喂给网络不够？RICE 怎样既保持全局刚体不变性，又能处理每个 patch 的不同射线？</div>
+<p>Raymap 在世界坐标里表达射线，整体旋转世界后输入数值就变了。每视图一个相对变换虽能避开全局坐标，却不能表达同一图内不同 patch 的射线关系。RICE 给每个 patch 建一个 ray frame：原点在相机中心，z 轴沿该 patch 中心射线，x 轴沿“图像向下方向 × 射线方向”，因此每个 token 都有自己的 \(T_i\in SE(3)\)。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-05-rice.png" alt="Atlas 原文图 5：每个 patch 的射线坐标系及相对位姿注意力分数" width="540" height="300" loading="lazy"></div><figcaption><b>原文图 5。怎么看：</b>输入 patch \(j\) 与目标 patch \(i\) 各有局部坐标系。金框之间的注意力不直接读两个世界位姿，而读 \(T_i^{-1}T_j\)。图负责给直觉；附录 A.3 的定理负责证明它为什么与全局坐标选择无关。<a href="#n-a3">跳到完整推导 ↓</a></figcaption></figure>
+<div class="formula">$$\tilde q_i=q_iT_i^{-1},\qquad \tilde k_j=k_jT_j^\top,\qquad s_{ij}\propto \tilde q_i\tilde k_j^\top=q_i(T_i^{-1}T_j)k_j^\top.$$</div>
+<p>20 个 RICE 通道被分成五组，每组四个通道，四通道上作用同一个 4×4 齐次变换。其余 108 个通道由 RoPE 负责时间和 patch 位置。14B 最终模型为了简化而省略 value transform，消融显示保留它会进一步改善部分指标，但不是免费。</p>
+</section>
+<section class="note"><h3 id="n-7">7 尺度、时间与 Atlas-3D：一个视图还可以携带哪些坐标</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么只有相机相对移动还不够？怎样确定“走一米”相对于房间到底走多远？时间又怎样与相机解耦？</div>
+<p>单张图无法分辨“小模型房间里的近距移动”和“大房间里的远距移动”。Atlas 用可选 scale anchor 标注若干像素的深度，让相机位移与场景深度使用同一单位。时间则由 RoPE 单独编码：固定时间而改变相机是静态多视角；同时改变相机和时间才表达动态世界。</p>
+<p>Atlas-3D 把深度也当作一种 block。RGB→深度是重建，文本+深度→RGB 是受几何约束的生成，RGB→更多 RGB→全部视图 Gaussian 则把生成先验用于补全未观察区域。深度在像素空间用 log-depth，而非图像 VAE，避免无效传感器像素被 VAE 混合进邻域。</p>
+<div class="note-warn"><b>使用边界：</b>Atlas 输入相机位姿，不预测相机位姿；带估计位姿的实验由 VGGT-Ω 等外部模型提供。生成深度图或 Gaussian 也不等于恢复了真实物理状态。</div>
+</section>
+<section class="note"><h3 id="n-8">8 实验总览：四类任务不是在证明同一件事</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>重建、生成、深度和动态时空实验各自控制什么，哪些结果不能混成一句“全面领先”？</div>
+<div class="table-wrap"><table><caption>正文 §4 的四组证据</caption><thead><tr><th scope="col">任务</th><th scope="col">输入与比较</th><th scope="col">主指标</th><th scope="col">需要保留的限制</th></tr></thead><tbody>
+<tr><td>稀疏到密集 NVS</td><td>2–128 输入视图；SSO、回归、扩散基线</td><td>VGG LPIPS 为主，兼看 PSNR/SSIM/DISTS/MIND</td><td>极密集 Mip-NeRF 360 all views 中 Zip-NeRF 更好</td></tr>
+<tr><td>一致世界生成</td><td>Orbia 720 例，单图、文本和相机轨迹</td><td>六个维度与 overall</td><td>静态重复图在内容持续和 3D 一致性上反而很高</td></tr>
+<tr><td>深度与 Gaussian</td><td>七个深度集、744 个 splat 例子</td><td>AbsRel、阈值/AUC、LPIPS/DISTS</td><td>GT pose 与估计 pose 是两种任务；部分结果仍在改进</td></tr>
+<tr><td>动态时空</td><td>四个不同共可见率基准</td><td>高共可见用 LPIPS，低共可见兼看 MIND</td><td>AnyViewBench 分布内 split 由 AnyView 领先</td></tr>
+</tbody></table></div>
+<p>这些实验共同支持“同一接口有广泛能力”，但每项都有自己的输入信息和评价器。后文附录 E、F、G、J 分别还原协议，不能用一张总表替代。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=5" target="_blank" rel="noopener">正文 §3.4–5，PDF 第 5–9 页 ↗</a></p></section>
+<section class="note"><h3 id="n-a1">9 附录 A.1–A.2：从图 A1 的一条 token 序列读出整个模型</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>文本、尺度锚、图像和深度怎样进入同一 DiT？每个 token 的“内容”和“属性”分别是什么？</div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-a1-token-sequence.png" alt="Atlas 附录图 A1：不同模态 token 化、交替全局局部层和 clean block 输出" width="860" height="330" loading="lazy"></div><figcaption><b>附录图 A1。怎么看：</b>左侧不同 block 使用不同编码器，但进入同一序列；中间 noisy 块带时间调制，位置/时间走 RoPE，相机走 RICE；右侧输出 \(\hat x\)，以 \(t=0\) 回写。全局层跨块，局部层只看本块。<a href="https://worldlabs.ai/papers/atlas.pdf#page=22" target="_blank" rel="noopener">附录 A，PDF 第 22–24 页 ↗</a></figcaption></figure>
+<p>每个 token 的内容向量宽度为 \(d\)，最多有四个属性：噪声时间 \(t\)、行列位置、wall-clock 时间、射线坐标系。文本没有这些属性，因为 Qwen3 的隐藏状态已编码词序；尺度锚没有噪声时间，但有对应像素的位置、时间和 ray frame；视图四类属性都有。</p>
+<div class="table-wrap"><table><caption>附录表 A1：14B 与 5B 的真实配置</caption><thead><tr><th scope="col">配置</th><th scope="col">Atlas-5B</th><th scope="col">Atlas-14B</th></tr></thead><tbody>
+<tr><td>层数 / 宽度</td><td>28 / 4096</td><td>32 / 6144</td></tr><tr><td>Q 头 / KV 头</td><td>32 / 8</td><td>48 / 8</td></tr><tr><td>每头维度</td><td colspan="2">128；时间 28 + 行 40 + 列 40 + RICE 20</td></tr><tr><td>SwiGLU 每条支路宽度</td><td>12,288</td><td>18,432</td></tr><tr><td>每层 / 全层参数</td><td>193M / 5.40B</td><td>428M / 13.7B</td></tr><tr><td>图像 latent</td><td colspan="2">FLUX.2 VAE；H/16×W/16、128 通道，每个 latent 格一个 token</td></tr>
+</tbody></table></div>
+<p>所以 256×256、512×512、720×1280 视图分别有 256、1024、3600 个 token。最终原生上下文约 460K token，对应 128 张 720×1280 图；teacher forcing 双序列最多约 920K token。局部层并不减少缓存内容，只减少跨块计算。</p>
+<h4>式 (A1)：并行 attention 与 SwiGLU 到底怎样相加</h4>
+<div class="note-pre"><b>先补背景：RMSNorm、adaLN 和 SwiGLU。</b><p>RMSNorm 用均方根归一化特征；adaLN 用条件产生缩放 \(\gamma\)、偏移 \(\beta\) 和门控 \(\alpha\)。SwiGLU 把同一输入投影为 \(f_1,f_2\)，用 \(f_1\odot\operatorname{SiLU}(f_2)\) 形成门控特征。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-a2-parallel-layer.png" alt="Atlas 附录图 A2：顺序层与并行 attention/SwiGLU 层" width="570" height="450" loading="lazy"></div><figcaption><b>附录图 A2。怎么看：</b>左图 attention 的输出再进 FFN；右图两者共享同一个归一化输入，输出先相加再统一归一化。并行不是说 FFN 永远看不到 attention，而是它晚一层看到。</figcaption></figure>
+<div class="formula">$$\begin{aligned}\bar h&=\operatorname{RMSNorm}(h)\odot\gamma+\beta,\\
+\bar hW_{in}&=[q,k,u,f_1,f_2],\\
+o&=\operatorname{Attn}(q,k,u)W_{out}^{attn}+(f_1\odot\operatorname{SiLU}(f_2))W_{out}^{ff},\\
+h'&=\sqrt{1-2/L}\,h+\sqrt{2/L}\,\alpha\odot\operatorname{RMSNorm}(o).\end{aligned}\tag{A1}$$</div>
+<p><b>残差权重推导：</b>若旧状态与更新不相关，方差近似按系数平方相加：\((\sqrt{1-2/L})^2+(\sqrt{2/L})^2=1-2/L+2/L=1\)。这只是在“不相关”和归一化假设下控制尺度，不是对任意相关更新都严格保持方差。</p>
+<p>注意力 logit 由 RoPE/RICE 变换后的 query 和 key 计算：</p><div class="formula">$$s_{ij}=\frac{\tau}{d_h}\tilde q_i\tilde k_j^\top.\tag{A2}$$</div><p>QK-norm 对每个头做 RMSNorm，所以无位置/时间/相机属性时，logit 退化为 \(\tau\) 倍 cosine similarity。调制只计算一次并由所有层共享；若 14B 每层独立从时间嵌入投影三组宽度 \(d\) 的参数，会增加 \(3d^2=113{,}246{,}208\) 参数/层（推算），约占 428M 的 26.4%。</p>
+<p>初始化把 query 投影、调制投影和最终输出投影置零。于是初始注意力均匀、带噪声 token 的门控为零、网络输出为零。KV cache 只存在全局层，保存 QK-norm、RoPE、RICE 后的 K/V；14B 若不做 GQA，48 个头相对 8 个 KV 头会使这部分缓存扩大 6 倍。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=23" target="_blank" rel="noopener">式 (A1)–(A2)，PDF 第 23 页 ↗</a></p></section>
+<section class="note"><h3 id="n-a3">10 附录 A.3：RICE 的五组证明，逐行消除跳步</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么 \(T_i^{-1}T_j\) 是相对位姿？全局旋转和平移为什么严格抵消？缺失相机为什么不能简单用恒等矩阵？</div>
+<h4>① 齐次变换：先弄清行向量约定</h4>
+<div class="note-pre"><b>先补背景：SE(3) 与齐次坐标。</b><p>令 \(R_i\in SO(3)\) 是旋转、\(c_i\) 是相机中心，\(T_i=\begin{bmatrix}R_i&amp;c_i\\0^\top&amp;1\end{bmatrix}\) 把 ray frame 坐标变到世界坐标。SE(3) 要求旋转行列式为 +1，不包含反射。</p></div>
+<div class="formula">$$T_i^{-1}T_j=\begin{bmatrix}R_i^\top R_j&amp;R_i^\top(c_j-c_i)\\0^\top&amp;1\end{bmatrix}.$$</div>
+<p>右上角的 \(R_i^\top(c_j-c_i)\) 正是“相机 \(j\) 相对相机 \(i\) 的位移，再表达到 \(i\) 的坐标系”。左上是两者相对旋转。这把图 5 的几何直觉变成可计算对象。</p>
+<h4>② Theorem A1：全局 SE(3) 不变性</h4>
+<p>对全部 ray frame 同时施加 \(G\in SE(3)\)，即 \(T_i\mapsto GT_i\)。利用逆矩阵反序：</p>
+<div class="formula">$$M'_{ij}=(GT_i)^{-1}(GT_j)=T_i^{-1}G^{-1}GT_j=T_i^{-1}T_j=M_{ij}.$$</div>
+<p>因此 logit 与 softmax 权重不变。若还变换 value，\(\tilde v_j=v_jT_j^\top\)，输出映回 query 坐标时使用 \(T_i^{-\top}\)：</p>
+<div class="formula">$$\tilde o_i=\left(\sum_j a_{ij}v_jT_j^\top\right)T_i^{-\top}=\sum_j a_{ij}v_j(T_i^{-1}T_j)^\top.$$</div>
+<p>全局变换后 \(T_j^\top\mapsto T_j^\top G^\top\)，而 \(T_i^{-\top}\mapsto G^{-\top}T_i^{-\top}\)，二者再次抵消。这里证明的是表示对坐标系选择的严格不变，不是对遮挡、外观变化或预测误差的免疫。</p>
+<h4>③ Proposition A2：为什么仍能使用普通融合注意力与缓存</h4>
+<p>令 \(\mathbf T_i=I_m\otimes T_i\) 表示把同一变换重复到 \(m\) 个四通道组。则</p>
+<div class="formula">$$q_i\mathbf T_i^{-1}\mathbf T_j k_j^\top=(q_i\mathbf T_i^{-1})(k_j\mathbf T_j^\top)^\top.$$</div>
+<p>关键不在代数技巧，而在变换可预先附着到各自 token：变换后的 key 不依赖 query。因此历史 K/V 可跨 query 复用。MeRoPE、RayRoPE、URoPE 等让每个 key 的编码依赖 query 相机，就需要为不同查询重编码历史。</p>
+<h4>④ 任意中心相机：镜头只改变 pixel-to-ray map</h4>
+<p>针孔、径向畸变、等距鱼眼和 Kannala–Brandt 模型都可以给 patch 中心一条射线。RICE 不需要一个统一投影矩阵，只需每条射线的局部 frame，因此镜头变化只改变 ray map。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-a3-non-pinhole.png" alt="Atlas 附录图 A3：同一相机位姿下针孔、畸变与鱼眼镜头的射线和生成视图" width="1150" height="620" loading="lazy"></div><figcaption><b>附录图 A3。怎么看：</b>上排 lens 改变射线方向，下排是在同一相机位置经不同镜头生成的视图。金框标同一射线对应 patch。它是机制演示；定量零样本泛化还要看附录 H 的 L0–L5。</figcaption></figure>
+<div class="note-warn"><b>论文未给的实现细节：</b>正文给出 x 轴由 \(y\times d\) 确定，但具体归一化、近退化方向和数值实现需以后公开代码确认；本页不自行补成官方实现。</div>
+</section>
+<section class="note"><h3 id="n-a3-null">11 附录 A.3.4：为什么 null camera 用反射 S，而不是 0 或 I</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>没有相机的 token 怎样既保留梯度，又绝不与真实相对位姿混淆？</div>
+<p>若缺失相机什么都不做，pair operator 就是 \(I_4\)。但同一真实 patch、静态相同相机也会产生 \(I_4\)，所以“无信息”和“完全相同的几何”不可区分。把 key 置零虽易区分，却同时消灭 key/value 特征和对应梯度。RICE 使用单侧反射：</p>
+<div class="formula">$$S=\operatorname{diag}(1,1,1,-1),\qquad \tilde q=q,\quad \tilde k=k\mathbf S,\quad \tilde u=u\mathbf S,\quad \tilde o=o.\tag{A3}$$</div>
+<p>这里 \(\mathbf S=I_m\otimes S\)。整段样本一起 drop camera，所以不会出现 posed/null 混合配对。</p>
+<h4>Theorem A3：与所有真实刚体变换至少有距离 2</h4>
+<p>任取真实 \(M=\begin{bmatrix}A&amp;p\\0^\top&amp;1\end{bmatrix}\in\mathcal E\)。逐项相减：</p>
+<div class="formula">$$M-S=\begin{bmatrix}A-I_3&amp;p\\0^\top&amp;2\end{bmatrix},\qquad \|M-S\|_F^2=\|A-I_3\|_F^2+\|p\|_2^2+4\ge4.$$</div>
+<p>因此 \(\|M-S\|_F\ge2\)，等号只有 \(A=I,p=0\) 即 \(M=I\) 时取得。对 \(m\) 个重复组，Frobenius 范数平方累加，故距离平方至少 \(4m\)，最小距离为 \(2\sqrt m\)。“不可达到”不仅是 \(\det S=-1\) 的离散符号差异，还有一个连续逼近也无法跨过的间隔。</p>
+<h4>Lemma A4：S 保范数、保梯度，但必须单侧放置</h4>
+<p>因为 \(S=S^\top=S^{-1}\) 且 \(S^\top S=I\)，所以 \(\|kS\|_2=\|k\|_2\)；反向传播中的 \(gS\) 也保范数。Cauchy–Schwarz 给出 \(|qSk^\top|\le\|q\|_2\|k\|_2\)，与普通配对的界相同。</p>
+<p>若 query 用 \(N_q^{-1}\)、key 用 \(N_k\)，配对算子是 \(N_q^{-1}N_k\)。两边都取 S 时 \(S^{-1}S=I\)，特殊编码恰好抵消，所以 S 只放 key/value 侧。这补全了论文“one-sided”的代数原因。</p>
+<h4>Proposition A5：恒等为零距离，零矩阵又切断学习</h4>
+<div class="formula">$$\begin{aligned}\|R_p^\top R_r-I_3\|_F^2&=\operatorname{tr}((R_p^\top R_r-I)^\top(R_p^\top R_r-I))\\&=6-2\operatorname{tr}(R_p^\top R_r)\\&=6-2(1+2\cos\phi_{pr})=8\sin^2(\phi_{pr}/2).\end{aligned}$$</div>
+<p>第三步用旋转矩阵的迹 \(1+2\cos\phi\)。当焦距趋于无穷，同一图内不同 patch 的射线趋近平行，相对旋转趋近 I，因此恒等算子落在真实集合的闭包里。零矩阵虽与真实集合有间隔，却把 key/value 和其 Jacobian 都清零。这就是 S 同时解决“可区分性”和“可训练性”的完整逻辑。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=25" target="_blank" rel="noopener">附录 A.3.1–A.3.4，PDF 第 25–27 页 ↗</a></p></section>
+<section class="note"><h3 id="n-a3-rope">12 附录 A.3.5：RoPE 活跃频段为什么是取对数再取整</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>108 个 RoPE 通道如何分配给时间和空间？“半波长能放进坐标范围”怎样变成式 (A4)？</div>
+<div class="note-pre"><b>先补背景：RoPE 怎样把绝对位置变成相对位置。</b><p>一对通道在位置 \(p\) 旋转 \(p\omega\)。二维旋转满足 \(R(p\omega)^\top R(s\omega)=R((s-p)\omega)\)，所以内积只看位置差。第 \(k\) 个频段取 \(\omega_k=\Theta^{-k/B}\)，对应波长 \(\ell_k=2\pi/\omega_k=2\pi\Theta^{k/B}\)。</p></div>
+<div class="formula">$$\ell_k\le2P\iff \Theta^{k/B}\le P/\pi\iff k\le\frac{B\ln(P/\pi)}{\ln\Theta}.$$</div>
+<p>因为 \(k=0,\ldots,B-1\) 是整数，包含右端点本身，所以数量为下取整再加 1；再用 min/max 限制在 \([0,B]\)：</p>
+<div class="formula">$$K_{active}=\min\left(B,\max\left(0,\left\lfloor\frac{B\ln(P/\pi)}{\ln\Theta}\right\rfloor+1\right)\right).\tag{A4}$$</div>
+<p>对空间轴 \(B=20,\Theta=10^4\)：\(P=16\) 时阈值为 3.5349，故 4 个活跃频段；\(P=256\) 时阈值 9.5555，故 10 个（推算）。由于每 patch 对应 16 像素，它们分别对应 256 和 4096 像素轴。这里的“活跃”只是划分通道的启发式计数，最终 28/40/40 分配仍由表 A2 的训练消融决定。</p>
+<p>时间用秒，相对序列最早视图计时；行列从图像中心数 patch，因此改变分辨率不会把共同中心移到另一个坐标。RoPE 和 RICE 都作用 Q/K，但分开占据通道，使时间、位置和相机各自保持相对性。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=27" target="_blank" rel="noopener">式 (A4) 与表 A2，PDF 第 27 页 ↗</a></p></section>
+<section class="note"><h3 id="n-a4">13 附录 A.4：尺度锚怎样消除单视图的几何自由度</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么统一归一化还不够？随机缩放训练为什么让锚点成为真正的尺度信号？</div>
+<p>把全部相机中心和深度乘 \(\lambda\)，透视投影的像素不变，因为分子上的位移与分母上的深度同倍缩放。仅归一化到固定 disparity 又会让不同场景看起来都接近同一尺度，因此还要做随机尺度增强：</p>
+<div class="formula">$$c_i\leftarrow\lambda c_i,\qquad z\leftarrow\lambda z,\qquad \log_2\lambda\sim\mathcal U(-3,3).\tag{A5}$$</div>
+<p>\(\lambda\) 从 \(1/8\) 到 8，最大/最小为 64 倍。对数均匀使“翻倍”和“减半”等概率。图像不变，而锚点的 \(\log z\) 平移 \(\log\lambda\)，所以网络只能从锚点知道当前序列的场景单位。16 个锚点通过图像空间最远点采样铺开，再随机保留 1–16 个前缀；前缀仍分散，训练也覆盖不同锚点数。</p>
+<p>在增强之前，训练序列先以全部输入/测试相机的平均位姿重新居中，并把输入视图的 90th-percentile disparity 归一化为 1，使近深度处于 O(1)。但归一化后不同场景的 median depth 从 10th 到 90th 百分位仍有约 3 倍变化，远小于增强的 64 倍范围，所以模型不能靠残余深度分布反推出当前 \(\lambda\)。</p>
+<p>尺度误差定义为 \(\operatorname{mean}|\log_2\hat s|\)，其中 \(\hat s\) 是“估计/请求的相机到首视图平均距离比”。误差 1 表示两倍或一半；失败阈值 \(\hat s\notin[1/1.5,1.5]\)。单输入 DL3DV 上，锚点把 scale error 从 .788 降至 .0682、失败率从 50% 降至 2%；四输入时两者已接近，因为非共位相机的视差已固定尺度。</p>
+<p>推理时锚点可来自 MoGe-2 深度与 GeoCalib 内参。SfM 训练端只保留逆深度方差不超过 \(10^{-2}\) 的 keypoint，并丢弃深度超出 \((10^{-3},10^3)\) 的点；一段视频若不足 32 个合格 keypoint，就不提供锚点。推理时的置信度/天空过滤则属于附录 G 的深度上下文，三者不能混为一项规则。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=27" target="_blank" rel="noopener">附录 A.4，PDF 第 27–28 页 ↗</a> · <a href="#n-h">看附录 H.3 的完整消融 ↓</a></p></section>
+<section class="note"><h3 id="n-a5">14 附录 A.5：层级 rollout 为什么同时降低漂移和缓存重算</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>full context、sliding window、hierarchical 三种上下文的时间与质量差异从哪里来？</div>
+<p>Full context 写入每块一次，但注意力和缓存随长度增长；超过训练时的 128 视图后还会遇到分布外上下文。Sliding window 限制可见历史，却不断遗忘；更隐蔽的问题是，已生成块的 K/V 是在旧上下文下计算的，窗口逐出早期块会使剩余块的缓存语义失效，需要重新提交缓存。</p>
+<p>层级策略把关键帧作为永不逐出的前缀，各段只看输入、全部关键帧和本段历史。段间不互相读取，因此可并行、可局部重做，每块只写一次。它要求目标路径预先已知，所以不是实时未知动作场景的通用答案。</p>
+<div class="table-wrap"><table><caption>附录表 A4–A5 的关键读数；Q-SiT 越高越好，其余误差/时间按列义</caption><thead><tr><th scope="col">1024 视图上下文</th><th scope="col">旋转误差°↓</th><th scope="col">Q-SiT↑</th><th scope="col">缓存提交/视图</th><th scope="col">秒/视图↓</th></tr></thead><tbody>
+<tr><td>Full</td><td>69.2</td><td>.718</td><td>1.00</td><td>2.60</td></tr><tr><td>Sliding 64</td><td>.493</td><td>.771</td><td>60.0</td><td>2.17</td></tr><tr><td>Hierarchy 32</td><td>.477</td><td>.970</td><td>1.00</td><td>.472</td></tr><tr><td>Hierarchy 64</td><td>.463</td><td>.970</td><td>1.00</td><td>.580</td></tr>
+</tbody></table></div>
+<p>Full context 在 1024 视图时已经不能跟随相机；sliding 仍跟随但视觉质量下降且频繁重算；层级保持质量并降低成本。位反转顺序在 64/128 视图轨道上也比顺序生成更少漂移。该结论需要“完整目标轨迹已知”的前提。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=28" target="_blank" rel="noopener">附录 A.5 与表 A3–A5，PDF 第 28–29 页 ↗</a></p></section>
+<section class="note"><h3 id="n-b">15 附录 B 的故事：一条混合任务序列怎样被训练成少步自回归模型</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>附录 A 给出了网络，训练时具体给哪些张量、算什么损失、怎样安排顺序和分辨率，最后又怎样变成 8 步学生？</div>
+<h4>B.1 从式 (B1) 到 (B2)：x-prediction 为什么变成带 \(t^2\) 的速度 MSE</h4>
+<p>训练序列由 caption、可选 scale anchors 和 \(V\) 张视图组成。第 \(i\) 张视图的干净 latent 为 \(x_i\in\mathbb R^{n_i\times d_z}\)，其中 \(n_i=H_iW_i/256,d_z=128\)。每视图独立加噪：</p>
+<div class="formula">$$z_i=(1-t_i)x_i+t_i\epsilon_i,\qquad \epsilon_i\sim\mathcal N(0,I).\tag{B1}$$</div>
+<p>正文已经推出 \(\hat v_i-v_i=(x_i-\hat x_i)/t_i\)。附录 B 把这个恒等式写入最终目标，并对每条视图的 \(n_id_z\) 个标量先平均：</p>
+<div class="formula">$$\mathcal L=\frac1{|\mathcal F|}\sum_{i\in\mathcal F}\frac{\|x_i-\hat x_i\|_F^2}{n_id_z\,\max(t_i,t_{\min})^2},\qquad t_{\min}=0.05.\tag{B2}$$</div>
+<p>Frobenius 范数平方就是全部 token、全部通道误差平方和；除以 \(n_id_z\) 得到单视图均方误差，所以高分辨率视图不会因像素多就占更大权重。分母来自上面的速度恒等式，<code>max</code> 防止接近干净端点时数值爆炸。若 \(t_i&lt;0.05\)，实际权重不再等于精确速度 MSE，而是工程稳定化后的版本。论文没有另加感知或对抗辅助损失到预训练式 (B2) 中。</p>
+<h4>式 (B3)：为什么分辨率越大，时间步分布越偏向高噪声</h4>
+<div class="note-pre"><b>先补背景：logit-normal。</b><p>若 \(s\sim\mathcal N(0,1)\)，则 \(t=\operatorname{sigmoid}(\mu+s)=1/(1+e^{-\mu-s})\) 落在 0–1。\(\mu\) 越大，越偏向 1，也就是越接近纯噪声。logit 空间的标准差固定为 1，分辨率只移动均值。</p></div>
+<div class="formula">$$t_i=\operatorname{sigmoid}(\mu(n_i)+s_i),\qquad \mu(n)=1.1+\frac12\ln(n/256).\tag{B3}$$</div>
+<p>PDF 文本提取容易把 \(1/2\) 挤成其他字符；原页与数值一致地确认它是 \(\frac12\)。代入 \(n=256,1024,3600\)，分别得到 \(\mu=1.10,1.7931,2.4218\)，对应原文的 1.10、1.79、2.42（推算）。作者的理由是高分辨率图在相同噪声下仍保留更多信号，因此可以承受更高的噪声先验。</p>
+<p>连续 logit-normal 几乎不取精确 \(t=1\)，而推理必须从纯噪声开始。因此 phase 1–3 以 0.1 概率直接令每个 \(t_i=1\)。附录 H 的表 H5 显示，这使 \(t=1\) 验证损失从 .637 降至 .551，按显示值下降约 13.5%，原文报告 13.6%（可能使用未舍入值），DL3DV LPIPS 从 .530 降至 .506。</p>
+<h4>双序列 teacher forcing：图 B1 中每个颜色块对应哪条规则</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-b1-training-masks.png" alt="Atlas 附录图 B1：caption、尺度锚、clean 和 noisy 视图的全局与局部训练掩码" width="619" height="515" loading="lazy"></div><figcaption><b>附录图 B1。怎么看：</b>左为全局层，右为局部层。noisy \(\tilde b_i\) 读 caption、anchors、更早 clean 块和自身；clean \(b_i\) 按块因果读输入与截至自身的 clean 块。最后一张 clean 块没有后继要使用它，因此可以省略。</figcaption></figure>
+<p>含 \(V\) 张视图的序列有 \(V-1\) 个 clean 副本和 \(V\) 个 noisy 副本，共 \(2V-1\) 个视图副本。所有 V 个视图都作为 noisy target 接收损失，包括最初充当条件的 keyframe；这同时训练“生成它们”和“利用它们”。局部层只在各 block 内注意力，跨块信息仍由交替的全局层传递。</p>
+<h4>B.2 伪代码：用 flags 让一个编译图服务所有 token</h4>
+<p>文本不该做 2D RoPE，无相机视图要用反射 S，不同 token 的调制也不同。如果按 Python 类型写很多分支，<code>torch.compile</code> 会随数据类型和控制流反复重编译。Atlas 把控制流改成数据：每个 token 携带 bit flags，所有 token 执行同一操作，再用 <code>where</code> 选择中性参数。</p>
+<pre><code class="lang-py"># 附录 B.2 的 PyTorch-like 伪代码，不是另公开的训练源码
+has_rope = (flags &amp; Flags.ROPE) &gt; 0
+cos = torch.where(has_rope, angles.cos(), 1.0)
+sin = torch.where(has_rope, angles.sin(), 0.0)
+queries = rotate(queries, cos, sin)  # 无 RoPE 时角度为 0</code></pre>
+<p>调制的中性参数是 \(\gamma=1,\beta=0,\alpha=1\)，普通无相机几何用恒等矩阵，null camera 用 S。布局只记录 block 形状、顺序和 input/clean/noisy 角色，不包含张量；mask 以 query/key 区间列表表达， packing 后不同序列互不注意力。这使图编译依赖固定形状和操作，而非数据内容。</p>
+<h4>B.3 数据与课程：为什么“多喂视频”不等于会重建</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-b3-orders-curriculum.png" alt="Atlas 附录图 B3：五种视图顺序与四个训练阶段" width="550" height="380" loading="lazy"></div><figcaption><b>附录图 B3。怎么看：</b>上排数字不是时间，而是视图进入自回归序列的位置。下排从单图 256² 开始，逐渐增至 64/128 视图和 720×1280。先学内容先验，再学视角、尺度和长上下文。</figcaption></figure>
+<p>数据源分成七族：静态图片、全景图、互联网视频、静态时间场景、360° 视频、合成渲染、多相机/冻结场景。每种 lane 由“来源 + 选帧/排序规则 + 视图数”组成。共可见度矩阵 \(C_{ij}\) 先对称化为 \(\bar C=\max(C,C^\top)\)，再只连接“有重叠但不超过一半”的帧，即 \(0&lt;\bar C_{ij}\le0.5\)，用随机 DFS 找一条 simple path。太像的相邻帧学不到新视角，完全不相连的帧又缺乏共同世界证据。</p>
+<p>关键帧则迭代选择 \(\arg\min_{j\notin K}\max_{i\in K}\bar C_{ij}\)：找与现有关键帧最大重叠仍最小的帧。这是 farthest-point sampling 在共可见度上的版本，目标是分散覆盖，而非时间等距。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-b4-variable-resolution.png" alt="Atlas 附录图 B4：phase 3 同一序列内关键帧和连续段采用不同分辨率" width="550" height="340" loading="lazy"></div><figcaption><b>附录图 B4。怎么看：</b>七张图先进入基础分辨率，再对 leading keyframes 独立重裁，对剩余视图的连续段统一重裁。尺寸不同但打包进同一固定 token 图；重裁不放大。</figcaption></figure>
+<p>Phase 0 是 scratch T2I；phase 1 加多视图 256²；phase 2 升至 512² 并加入尺度锚；phase 3 增至 128 视图和混合分辨率，同时启用居中 RoPE 和原生镜头模型。caption 和 camera dropout 在各阶段均为 .1；phase 2–3 的 scale-anchor block dropout 为 .3，训练时每视图保留 1–16 个锚点。最终模型使用原生相机模型，不把鱼眼等输入先强行矫正为针孔。</p>
+<h4>B.4–B.5 从 50 步教师到 8 步学生</h4>
+<p>预训练用 AdamW \((\beta_1,\beta_2)=(.9,.95)\)、权重衰减 .01、全局梯度范数裁剪 1 和权重 EMA；muP 先在窄模型上扫学习率、注意力 logit scale 和初始化尺度，再迁移到同深度宽模型。</p>
+<p>少步蒸馏采用 self-gradient forcing（SGF）。第一遍学生无梯度地自回归生成，8 步 consistency sampler 中随机共享一个 exit step，记录生成 latent 与 exit 前的 noisy 输入；第二遍 replay 重算学生前向，并对该自生成序列做 DMD。梯度通过重算的上下文 K/V，但不穿回记录下来的 latent，因此不用反向穿过整段串行生成。</p>
+<div class="note-pre"><b>DMD 与 logistic 对抗项的背景。</b><p>DMD 用真实数据 score 与学生分布 score 的差来指导学生，而不是只回归教师一条采样轨迹。Atlas 的教师和 critic 都与学生一样是块因果，并在学生生成的历史上评分。论文没有另写 DMD 的 score 公式；需要完整 score 推导时应回到原始 <a href="https://arxiv.org/abs/2311.18828" target="_blank" rel="noopener">DMD 论文</a>，本页不把通用公式冒充 Atlas 的实现细节。</p></div>
+<p>判别器读 critic 第 12、16、20 层，分别在生成视图 token 上平均，经过无可学习参数 LayerNorm 后拼接，再由零初始化线性层输出 real/fake logit。若 logit 为 \(\ell\)，标准 logistic 形式是：</p>
+<div class="formula">$$p_\text{real}=\sigma(\ell),\quad \mathcal L_D=-\log\sigma(\ell_{real})-\log(1-\sigma(\ell_{fake})),\quad \mathcal L_G^{adv}=-\log\sigma(\ell_{fake}).$$</div>
+<p>最后一项是 non-saturating generator loss：生成器把假样本推向“真”，而不是最小化 \(\log(1-\sigma(\ell_{fake}))\) 在饱和区的弱梯度。学生总损失 \(L_G=L_{DMD}+0.003L_{adv}\)；critic 每步更新，学生每五步更新一次。学生/critic/adversarial head 的学习率分别为 \(2\times10^{-6}\)、\(4\times10^{-7}\)、\(10^{-4}\)，使用 \(\beta_1=0\) 的 Adam，学生不再维护 EMA。教师用 caption/camera CFG 2.5，学生把 guided distribution 学进去，从而部署时不再做双分支 guidance。rollout 上限从 16 增到 32、48、64，但条件视图始终保留。</p>
+<div class="note-warn"><b>公开范围：</b>以上来自论文公式、伪代码和训练描述；官方尚未发布 Atlas 源码和权重。不能据此声称已有可运行复现，也不能从文件名或参考实现推测未写出的内核细节。</div>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=30" target="_blank" rel="noopener">附录 B，PDF 第 30–33 页 ↗</a></p></section>
+<section class="note"><h3 id="n-c">16 附录 C 的故事：920K token 不只要“装下”，还要让 GPU 少等</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>附录 B 的双序列和混合布局在工程上会遇到哪些显存、通信和 kernel 问题？论文中的 MiB、GiB 和 4.2% 怎样算出来？</div>
+<h4>SwiGLU 重算：保存输入，不保存乘积</h4>
+<p>反向需要 SwiGLU 的两个输入投影和它们的乘积。BF16 下三个宽度 \(d_{ff}\) 张量共 \(3\times2d_{ff}=6d_{ff}\) 字节/token/层；只保留两个输入，反向重算乘积则为 \(4d_{ff}\)。对 14B 的 \(d_{ff}=18432,L=32\)，分别约为 3.375 与 2.25 MiB/token（推算），节省 1.125 MiB/token。</p>
+<h4>范围掩码：114 GiB 与 2.6 GiB 是表示开销，不是注意力矩阵本身</h4>
+<p>FA4 需要把范围列表转换成 key-tile 列表。转换表大小为 \(4N_{tok}(2R+1)\) 字节，其中 R 是范围数。若 caption 和 V 个视图产生 \(R=V^2+2V\)，则 V=128、\(N_{tok}=921600\) 时：</p>
+<div class="formula">$$4\times921600\times(2\times16640+1)=122{,}687{,}078{,}400\ \text{bytes}\approx114.26\ \text{GiB}.$$</div>
+<p>合并相邻 key 范围后 \(R=3V=384\)，同一公式得到约 2.64 GiB（推算）。直接让扩展 FA4 kernel 读取 range，进一步去掉转换与 CPU 同步。这里展示的是索引表示可能反过来吞噬显存，而不是模型突然少算了同样多的 attention。</p>
+<div class="table-wrap"><table><caption>附录表 C1：资源与 MFU；显存是报告时的每 GPU 峰值分配</caption><thead><tr><th scope="col">阶段</th><th scope="col">token/GPU</th><th scope="col">HSDP+Ulysses GPU/pack</th><th scope="col">MFU</th><th scope="col">显存 GiB</th></tr></thead><tbody><tr><td>T2I</td><td>12,800</td><td>–</td><td>61%</td><td>91</td></tr><tr><td>1a / 1b</td><td>24,320 / 20,736</td><td>– / 8</td><td>43% / 46%</td><td>147 / 139</td></tr><tr><td>2a / 2b</td><td>20,736 / 20,736</td><td>8 / 8</td><td>47% / 46%</td><td>136 / 136</td></tr><tr><td>3</td><td>38,400</td><td>24</td><td>47%</td><td>145</td></tr></tbody></table></div>
+<h4>通信与计算重叠：并行层终于回收到附录 A</h4>
+<p>因为 attention 与 SwiGLU 读取同一输入，SwiGLU 不必等 attention 的 all-to-all。把两个交换都先发起来，再在通信期间执行 SwiGLU matmul，最多减少 5% step time。HSDP+Ulysses 沿 pack 分片；phase 3 只在本 GPU token 上算损失后，24 而非 48 张 GPU 可装一 pack，报告 MFU 达 47%。</p>
+<p>局部层占 128 视图 720p 前向 FLOPs 的 12.6%。训练近似为 3 次前向成本，若重算这些局部层，额外约为前向的 12.6%，相对训练总量为 \(0.126/3=4.2\%\)（推算），与原文一致。MXFP8 用于 matmul、BF16 保留 attention；短测中 MFU 从 35% 提至 45%，训练损失最多高 .2%，但这些是特定 phase 2b 测试，不是所有阶段的永久保证。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=34" target="_blank" rel="noopener">附录 C 与表 C1，PDF 第 34 页 ↗</a></p></section>
+<section class="note"><h3 id="n-d">17 附录 D 的故事：Atlas 到底站在哪几条研究路线的交点</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>相关工作不是名单；每类方法把“世界”存在哪里、怎样处理未观察区域、为什么不能直接完成 Atlas 的任务？</div>
+<div class="table-wrap"><table><caption>把附录 D 按机制而不是按论文名重排</caption><thead><tr><th scope="col">路线</th><th scope="col">世界/状态在哪里</th><th scope="col">未观察区域怎么办</th><th scope="col">Atlas 改动哪一项</th></tr></thead><tbody>
+<tr><td>NeRF / 3DGS / 逐场景优化</td><td>显式辐射场或 Gaussian</td><td>主要依赖已观察几何</td><td>用跨场景生成先验补足稀疏输入</td></tr><tr><td>前馈点图/深度/Gaussian</td><td>网络一次回归的显式结构</td><td>回归一个最可能答案，容易模糊</td><td>用扩散表示多个合理补全</td></tr><tr><td>双向多视图扩散</td><td>一组联合去噪视图</td><td>可生成，但前后互相影响</td><td>块因果化以支持 KV cache 和任意顺序</td></tr><tr><td>先生成再重建</td><td>生成视图再转显式 3D</td><td>生成器负责新内容</td><td>同一自回归模型直接覆盖重建与生成，并保留 Atlas-3D 输出</td></tr><tr><td>交互视频世界模型</td><td>在线动作与历史</td><td>顺序外推，误差累积</td><td>当前 Atlas 预先知道路径、非实时交互；用层级顺序降低漂移</td></tr>
+</tbody></table></div>
+<p>与 Atlas 最接近的包括 CausNVS、Kaleido、AVM、ViewNeXt：它们已有相对相机、缓存、任意查询顺序或关键帧思想。Atlas 的增量是把这些组合进从 scratch 的 teacher-forcing 模型，加入文本/深度序列、RICE、尺度锚和 2D→3D 后训练，并在稀疏到密集、长 rollout 和动态任务上系统评测。</p>
+<p>相机相关工作也呼应附录 A：raymap 把射线放在任意全局坐标；CaPE/GTA/PRoPE 以视图为单位，不描述图内 patch 射线；一些 ray-based 方法为每个 query 重编码 key，难以缓存；UCPE 又加入绝对 pitch/roll，破坏全局旋转不变性。RICE 的位置正是这些缺口的交集。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=35" target="_blank" rel="noopener">附录 D，PDF 第 35–36 页 ↗</a></p></section>
+<section class="note"><h3 id="n-e">18 附录 E 的故事：重建对比先从“选哪些输入视图”开始</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>128 个候选中该选哪 2、4、…、128 张？怎样既增加覆盖，又不让测试图像泄漏到输入选择？</div>
+<h4>式 (E1)–(E3)：从两向共可见度到贪心覆盖</h4>
+<div class="note-pre"><b>先补背景：covisibility 与 overlap。</b><p>\(C_{ij}\) 是视图 i 中被视图 j 看到的比例，所以通常 \(C_{ij}\ne C_{ji}\)。对称 overlap 定义为 \(O_{ij}=(C_{ij}+C_{ji})/2\)。它用于衡量输入候选之间的信息重叠，不是生成图像质量。</p></div>
+<p>第一张选平均 overlap 最大的候选，相当于选一个总覆盖中心：</p>
+<div class="formula">$$s_1=\arg\max_{k\in\mathcal C}\frac1{|\mathcal C|}\sum_{i\in\mathcal C}O_{ki}.\tag{E1}$$</div>
+<p>之后已有集合 \(S_{t-1}\)。候选 k 只有在至少一个已选视图与其双向共可见度都达到 20% 时才合格：</p>
+<div class="formula">$$\mathcal E(S_{t-1})=\{k\in\mathcal C\setminus S_{t-1}:\max_{j\in S_{t-1}}\min(C_{kj},C_{jk})\ge0.2\}.\tag{E2}$$</div>
+<p>候选 i 被集合覆盖的程度是 \(\max_{j\in S}O_{ij}\)，即最接近的一张已选视图就够，不对相似视图重复计数。第 t 张选使所有候选的平均覆盖最大的合格 k：</p>
+<div class="formula">$$s_t=\arg\max_{k\in\mathcal E(S_{t-1})}\frac1{|\mathcal C|}\sum_{i\in\mathcal C}\max_{j\in S_{t-1}\cup\{k\}}O_{ij}.\tag{E3}$$</div>
+<p><b>小型算例（本站构造）：</b>若对称 overlap 中 \(O_{AB}=.8,O_{AC}=.2,O_{BC}=.3\)，三者平均分为 A .50、B .55、C .25，先选 B。若之后 A、C 都合格，加入 A 的平均覆盖为 \((1+1+.3)/3=.767\)，加入 C 为 \((.8+1+1)/3=.933\)，所以选 C；加入与 B 很像的 A 收益反而小。</p>
+<p>共可见度由 VGGT-Ω 用给定相机预测深度后相互投影计算，只有落入画面、在相机前方且逆深度差在 5% 内才算可见。全程使用测试相机几何是任务允许的，但不读取测试像素；stump 和 treehill 的候选不足 128 时直接使用全部候选。</p>
+<h4>指标和统计：为什么 PSNR 在稀疏生成里会偏爱模糊</h4>
+<div class="note-pre"><b>先补背景：逐像素指标与分布指标。</b><p>PSNR 为 \(10\log_{10}(MAX^2/MSE)\)，多个合理内容不同时，预测其像素均值可能降低 MSE，却得到模糊图。LPIPS/DISTS 比较学习到的感知特征；MIND 比较整个数据集生成视图与真实视图的 Inception 特征分布，不要求一一配对，特别适合多解生成。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-06-sparse-metrics.png" alt="Atlas 原文图 6：两视图重建中不同方法的 PSNR 与 LPIPS 对照" width="1150" height="250" loading="lazy"></div><figcaption><b>原文图 6。怎么看：</b>标签是 PSNR/LPIPS。回归模型有时 PSNR 较高但图像模糊；Atlas 的 LPIPS 更低且边缘更清晰。不要把 PSNR 当作稀疏多解任务的唯一真实感标准。</figcaption></figure>
+<p>每张测试图先在场景内平均，再在场景间等权平均；95% t 区间反映场景选择，不是同一种子噪声。每个方法只跑 seed 0。LPIPS 使用 VGG，DISTS 按官方实现缩到短边 256；基线重跑使用各自支持的输入输出分辨率，再做统一中心裁剪和一次 Lanczos3 重采样。</p>
+<h4>结果：Atlas 的单调改善与唯一例外</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-07-reconstruction.png" alt="Atlas 原文图 7：Mip-NeRF 360 和 DL3DV 上输入视图数与 LPIPS 的关系" width="550" height="390" loading="lazy"></div><figcaption><b>原文图 7。怎么看：</b>横轴输入数取对数式分档，纵轴 LPIPS 越低越好，阴影为场景均值的 95% 区间。Atlas 随输入增加持续改善；RoGe、GenRec 一段后恶化；密集端 SSO 明显变强。</figcaption></figure>
+<p>Mip-NeRF 360 两视图上 Atlas .437，优于 GenRec .469；128 视图时 .149，低于 Mip-Splatting .162。DL3DV 两视图 Atlas .355，128 视图 .114。使用全部可用输入的 Mip-NeRF 360 上界设置中，Zip-NeRF .135 优于 Atlas .143，这是标题“nearly every setting”必须保留的例外。</p>
+<p>附录 E.4 还用各原论文设置复现 LaCT、tttLRM、Long-LRM、MVP 等基线；Long-LRM 低 0.3 dB 的情况可由官方代码在同机复现。这说明比较表不是直接从不兼容论文里抄数，但也表明硬件、输入选择和评分协议会显著影响结果。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=37" target="_blank" rel="noopener">附录 E 与表 E1–E9，PDF 第 37–41 页 ↗</a></p></section>
+<section class="note"><h3 id="n-f">19 附录 F 的故事：静态图片基线为什么能戳破“高分世界模型”</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>Orbia 的六个维度分别测什么？为什么一个完全不动、忽略相机的视频仍能在若干维度拿高分？</div>
+<p>Orbia 有 720 个案例：480 个 357 帧、240 个 961 帧，均为 1280×720、16 FPS。每个案例给首图、文本和一条离开后返回的相机轨迹。Atlas 用 16 个 keyframes 的层级 rollout，keyframe 与段内均按位反转；MoGe-2 估计首图 metric depth 并提供 16 个尺度锚。</p>
+<p>六个维度是相机控制、视觉质量、输入保持、内容持续、3D 一致性和时间稳定。Atlas overall 85.8，次优 WorldCrafter-Fast 80.9；相机控制 93.3 对 85.8，内容持续 90.9 对 84.8，输入保持 83.6 对 78.2。它的视觉质量 77.0 并非最高，3D 一致性 75.3 也低于部分文本模型。</p>
+<div class="note-warn"><b>最重要的反例：</b>把输入图片复制到整段视频的 Static input，overall 69.0，视觉质量 80.2、内容持续 98.9、3D 一致性 93.0，都超过许多真实模型；但它的相机控制只有 19.0。不运动当然容易“持续”和“一致”，所以总分必须和控制遵循一起读。</div>
+<p>评测器本身也被修正：旧 3D 一致性模块用估计内参建 Gaussian，却用 benchmark 内参渲染 held-out 帧，二者不一致会惩罚本来一致的视频。作者向 Orbia 贡献了使用估计内参的选项，并重评 24 个发布视频的基线；另 5 个只有旧 leaderboard 分数的模型标星，不能与重评分完全等同。</p>
+<p>因此 Atlas 的主要证据是“在真正响应相机移动时，同时保持输入和内容”，不是所有视觉维度都最好。文本模型往往因移动很少而得到较高的视觉或 3D 分数，这正好呼应静态基线暴露的指标边界。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=42" target="_blank" rel="noopener">附录 F 与表 F1，PDF 第 42–43 页 ↗</a></p></section>
+<section class="note"><h3 id="n-g">20 附录 G 的故事：从一张 RGB 图到可信任的深度，再到可渲染的 3D</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么深度不经过图像 VAE？置信度损失如何鼓励模型承认不确定？深度又怎样变成 Gaussian，并通过生成更多视图改善重建？</div>
+<h4>G.1.1 先选择表示：log-depth 留在像素空间</h4>
+<p>传感器和多视图立体深度常含空洞；若用 VAE 编码，无效像素会与有效邻域混合，甚至无法定位哪些 latent 该计损。Atlas-3D 直接在像素空间表示 log-depth，无效输入用噪声替代，无效目标从损失剔除。16×16 patch 与图像 VAE 的 token 网格一致，所以深度和 RGB 可以共享位置、时间与相机机制。</p>
+<p>深度估计序列先放全部带位姿 RGB，再逐块输出深度。目标从 \(t=1\) 开始，但一个轻量 dense head 一步回归 log-depth 和置信度；完成后深度块也写入 KV cache，让后续视图利用已重建几何。论文的消融显示增加 Euler 去噪步数反而略差，因此“一步”是实验选择，不只是宣传。</p>
+<h4>式 (G1)：置信度不是概率，而是可学习的不确定性权重</h4>
+<div class="note-pre"><b>先补背景：为什么是 log-depth。</b><p>令预测深度为 \(\hat z\)、真值为 \(z\)，则 \(r=\log\hat z-\log z=\log(\hat z/z)\)。所以 \(r\) 表示相对比例误差：深度翻倍与减半的绝对 log 误差相同，不会让远距离的大绝对误差完全支配训练。</p></div>
+<p>每个像素的置信度写为 \(c=1+e^s&gt;1\)，其中 s 是网络 logit。\(V\) 是有真值的像素集合，\(P\) 是水平或垂直相邻且有效的像素对：</p>
+<div class="formula">$$\begin{aligned}\mathcal L_{conf}&=\frac1{|V|}\sum_{i\in V}(c_i|r_i|-\alpha\log c_i),\\
+\mathcal L_{grad}&=\frac1{|P|}\sum_{(i,j)\in P}\frac{c_i+c_j}{2}|r_i-r_j|,\\
+\mathcal L_{depth}&=\lambda(\mathcal L_{conf}+\beta\mathcal L_{grad}),\qquad \alpha=.2,\ \beta=1,\ \lambda=.15.\end{aligned}\tag{G1}$$</div>
+<p><b>第一项为什么不会把置信度全部压到最小？</b>对固定误差 \(|r|\)，函数 \(f(c)=c|r|-\alpha\log c\) 的导数为 \(|r|-\alpha/c\)，二阶导数为 \(\alpha/c^2&gt;0\)。无约束极小点是 \(c^*=\alpha/|r|\)；再考虑 \(c&gt;1\)，约束最优为 \(c^*=\max(1,\alpha/|r|)\)。误差越小，最优 c 越大，网络就越敢让这个像素影响损失；误差大时 c 接近 1，并通过 \(-\alpha\log c\) 避免所有像素都塌缩到下界。</p>
+<p><b>算例（推算）：</b>\(|r|=.1\) 时 \(c^*=2,s^*=0\)；\(|r|=.01\) 时 \(c^*=20\)。所以这里的 c 是“愿意对误差负责的权重”，不是 0–1 概率。损失项可以为负，不能把它直接当成深度误差读。</p>
+<p><b>邻域项补全：</b></p>
+<div class="formula">$$r_i-r_j=(\log\hat z_i-\log\hat z_j)-(\log z_i-\log z_j).$$</div>
+<p>它比较的是预测与真值的局部 log-depth 差。即使每个像素的平均误差不大，平面上的起伏或边缘模糊仍会被这一项惩罚；两端置信度的均值决定该边的权重。</p>
+<h4>G.1.2 从深度到 Gaussian：先反投影，再渲染回图像</h4>
+<div class="note-pre"><b>先补背景：反投影与 alpha 合成。</b><p>若针孔相机内参为 K、像素为 \((u,v)\)、深度为 z，则相机坐标点可写为 \(X_c=zK^{-1}[u,v,1]^\top\)，再用相机位姿映到世界。每个像素可进一步带有颜色、opacity、三维 scale、rotation 和沿射线的位置偏移，成为一个 Gaussian。</p></div>
+<p>位置偏移有界，scale 用“该深度下的像素 footprint”为单位，颜色是输入像素颜色上的残差。一个全分辨率卷积分支用 RGB、Gaussian 参数、深度及其空间梯度和置信度做细化；深度梯度帮助区分“几何断裂”和“只是表面纹理变化”。</p>
+<p>合并同一体素内多个 Gaussian 时，位置/颜色/旋转按 opacity 加权，scale 匹配二阶矩；若各次观察的透过率相乘，则总 opacity 为</p>
+<div class="formula">$$\alpha=1-\prod_k(1-\alpha_k),$$</div>
+<p>这正是依次 alpha 合成后“至少被覆盖一次”的补集形式。中心分散超过半个体素边的 Gaussian 不强行合并，避免把不同表面混成一团。</p>
+<h4>式 (G2)：像素项与视图项为什么使用不同归一化</h4>
+<p>对一组渲染视图 \(G\)，图像损失为：</p>
+<div class="formula">$$\mathcal L_{img}^G=\frac1{|M_G|}\sum_{p\in M_G}(|\hat I_p-I_p|+\operatorname{LPIPS}_p)+\frac\gamma{|G|}\sum_{v\in G}(1-\operatorname{SSIM}(\hat I_v,I_v)),\qquad\gamma=.2.\tag{G2}$$</div>
+<p>第一项对该组全部监督像素等权，第二项对每个视图等权。\(M_G\) 只含有真值深度的像素；held-out 视图还只保留至少一个输入可见的像素。计算整图 SSIM 时，集合外像素直接填真值，避免未约束区域影响这个结构指标。L1 先对颜色通道平均，LPIPS 使用 VGG 的空间损失图。</p>
+<h4>式 (G3)：限幅不是跳过异常样本，梯度方向仍保留</h4>
+<div class="formula">$$\mathcal L_{GS}=\mu\left(\frac12\mathcal L_{img}^{held}+\frac12\mathcal L_{img}^{in}+\beta_s\mathcal L_{scale}+\beta_v\mathcal L_{vol}\right),\tag{G3}$$</div>
+<p>其中 \(\mu=.1,\beta_s=.1,\beta_v=10^4\)。scale 写成 \(e^r\) 倍像素 footprint，\(r\in[-4,2.5]\) 对应约 0.018–12.18 倍，区间内不罚；volume 是归一化场景中三个 scale 的乘积，专门惩罚三个方向都过大的 Gaussian。</p>
+<p><b>cap 的跳步补全：</b>某项 T 超过上限 \(\tau\) 时，实际写成 \(T\mapsto T\,\operatorname{sg}(\tau/T)\)，sg 表示 stop-gradient。前向值为 \(\tau\)；反向梯度为 \(\operatorname{sg}(\tau/T)\nabla T\)，方向不变、幅度随异常程度缩小，样本没有被跳过。各项 cap 分别为 L1/LPIPS/1−SSIM 的 1、scale 的 5、volume 的 .01。Gaussian 分支全强度训练，传回 backbone 的该项梯度由 \(\mu=.1\) 限制，以免破坏深度能力。</p>
+<h4>G.1.4 训练错误历史，但不对整段序列反向展开</h4>
+<p>第一遍无梯度、用真值历史预测所有深度；第二遍重新 token 化，把每个已预测视图的上下文深度独立以 0.5 概率换成第一遍预测。这样模型见到自己的错误，却不承担完整串行 rollout 的反向成本。第一遍的每个预测仍由真值上下文产生，因此误差不像完整 rollout 那样逐层复合。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-g1-confidence-filter.png" alt="Atlas 附录图 G1：低置信度和天空像素在写入深度缓存前被替换为噪声" width="550" height="460" loading="lazy"></div><figcaption><b>附录图 G1。怎么看：</b>从左到右是输入、预测深度、置信度和实际缓存。低置信与天空被去掉，只改变后续视图看到的上下文，不改变当前被评测的深度输出。</figcaption></figure>
+<p>后训练分四阶段：第一阶段为 80% 深度+20% 视图合成；第二阶段保持配比并加入 two-pass scheduled sampling；第三阶段变为 60% 深度、20% 视图合成、20% 联合 RGB/深度生成，并加入 Gaussian；第四阶段为 42% 深度、30% depth→views、14% 视图合成和 14% 联合生成。视图合成 replay 保持原能力，深度数据约 80 万条真实/合成 posed sequences。144 GPU、约一周；这些规模描述不代表公开可复现数据配方。</p>
+<h4>G.2 实验：先读懂指标，再看哪些提升是真差异</h4>
+<div class="note-pre"><b>AbsRel、阈值准确率与 AUC。</b><p>AbsRel 为 \(\frac1N\sum_i|\hat d_i-d_i|/d_i\)，越小越好。阈值准确率统计 \(\max(\hat d/d,d/\hat d)&lt;\tau\) 的像素比例；AUC@3% 是阈值从 0 到 .03 的相对误差通过率积分再除以 .03，AUC@30% 同理。后者更宽松，不能只报容易的一种。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-08-depth-pretraining.png" alt="Atlas 原文图 8：不同预训练方式对 Atlas-3D 深度指标的影响" width="550" height="245" loading="lazy"></div><figcaption><b>原文图 8。怎么看：</b>None、T2I、T2I+NVS 三者接受匹配的深度训练预算。五数据集等权平均 AbsRel 从 .136 到 .0877 再到 .0630，说明图像先验有帮助，视角合成预训练进一步带来几何迁移。</figcaption></figure>
+<p>给定 GT pose 时，Atlas-3D 七个深度集平均 AbsRel 为 \(25.5\times10^{-3}\)，π³X 为 \(29.1\times10^{-3}\)。改用 VGGT-Ω 估计位姿的 Atlas-3D† 为 33.8；与 π4 的 34.3 之差位于配对 bootstrap 95% 区间 \([-1.3,2.3]\) 跨过零，因此不能称显著胜出。部分数据集上 π³、π4 或其他方法单项更好。</p>
+<p>Two-pass scheduled sampling 把 5B 消融平均 AbsRel 从 56.8 降至 52.0；加完整 confidence L1 后到 43.9。但原文明确说对照同时改变了平方误差、置信度和邻域项，不能把全部增益归给“置信度”一个因素。深度 1/4/10 步的平均 AbsRel 为 44.2/45.2/48.7，支持一步回归。</p>
+<h4>视图增密：生成模型补全的是重建器看不见的地方</h4>
+<p>常规 per-pixel Gaussian 与输入图对齐，无法恢复输入从未看见的区域。Atlas-3D 先为每个输入生成一个新 RGB 视图，再从全部 2N 视图预测 Gaussian。744 个例子共享 4/8/16 输入、GT 位姿与四个 held-out 视图；DTU 没有 16 视图 split，因此 16 视图平均只覆盖其余五集。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-g6-densification.png" alt="Atlas 附录图 G6：增加生成视图对 Gaussian 重建 LPIPS、DISTS 和 PSNR 的影响" width="1150" height="570" loading="lazy"></div><figcaption><b>附录图 G6。怎么看：</b>横轴从 4 输入逐渐生成到 64 视图，下方给角度覆盖；三图分别是相对四输入的 LPIPS%、DISTS%、PSNR dB 改变。平均 LPIPS/DISTS 下降但边际递减，PSNR 在 16 视图附近见顶；ETH3D 的 DISTS 反而上升。</figcaption></figure>
+<p>表 3 的 4/8/16 输入平均 LPIPS 为 .324/.291/.255；2× densification 后为 .313/.285/.247。对应 DISTS 从 .115/.104/.0922 降至 .108/.0986/.0862；这说明改善同时出现在两种感知指标上，但增幅有限。直接由 Atlas 生成 held-out 目标视图更好，但其目标相机已知，不能与“从输入重建 Gaussian 再渲染”混为同一输出路径。显式 3D 的价值是快速渲染和系统集成，而不是在每项质量上超过直接视图生成。</p>
+<h4>Depth→views：几何由深度固定，外观由文本与历史决定</h4>
+<p>输入是文本、带位姿深度和已有 RGB，输出逐张 RGB。50 个场景各 24 视图；这些场景由 Atlas 生成，深度又由较早 Atlas-3D 预测，可能偏向本方法。Atlas-3D 的 AbsRel .128、δ1 .849、重投影 PSNR 26.6 dB，优于最佳基线 Cosmos3-Nano 的 .153/.774/22.7，但提示对齐和 Q-SiT 与 Cosmos 3 相当，源视频 Q-SiT .984 仍明显高于生成结果 .851。只有 Atlas-3D 接收相机，其他基线不接收，比较时要保留这个输入差异。</p>
+<p>附录 G.2.5 还检查 post-training 是否破坏原视图合成：Orbia overall 从起点 84.1 到 84.5，差值 +.30±.08。额外 view-synthesis replay 可能贡献部分增益，所以它是“能力得到保持”的证据，不是无回归风险的证明。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=44" target="_blank" rel="noopener">附录 G 与图 G1–G8、表 G1–G8，PDF 第 44–53 页 ↗</a></p></section>
+<section class="note"><h3 id="n-h">21 附录 H 的故事：从相机消融到 FLOPs，回答“好结果付出了什么”</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>RICE 的哪些设计真的有用？teacher forcing 多出的 clean/noisy 副本如何换算成公平的训练预算？</div>
+<h4>H.1 相机编码：质量、控制、通用镜头和 kernel 兼容性要一起读</h4>
+<p>表 6/H1 用 5B 模型、4 输入和 28 输出，比较 raymap、Plücker、CaPE、GTA、PRoPE、UCPE 等。RICE 在汇总表取得 LPIPS .391、旋转误差 6.29°、相对平移 .0125，均为该表最优。关闭 camera CFG 后旋转误差变 9.71°；14B 最终省略的 value transform 在 5B 消融中可从旋转 6.43°/LPIPS .418 改善到 6.29°/.391。</p>
+<p>附录 H2 将零样本相机分成 Easy（宽高比）、Medium（分辨率、每视图焦距）、Hard（桶形畸变、鱼眼输入/输出）。RICE 各组 LPIPS 为 .399/.370/.336，优于对应其他编码。鱼眼输出的 VGGT-Ω 姿态评估失败，因此 Hard 的姿态均值排除了 all-fisheye，并不是该维度被完整验证。</p>
+<p>MeRoPE 的 naive 实现训练慢 11 倍，自定义融合 kernel 仍慢 2.5 倍；RICE 的 per-token 因子化可直接用黑盒 FA4。这个差异正是附录 A 的 Proposition A2 在系统上的后果。</p>
+<h4>H.2.1 从一次矩阵乘法开始推导所有训练成本</h4>
+<div class="note-pre"><b>先补背景：FLOPs 与 forward/backward。</b><p>矩阵 \(X\in\mathbb R^{n\times m}\) 乘 \(W\in\mathbb R^{m\times k}\) 有 nmk 次乘加；一次乘加计两个 FLOPs，所以 \(C=2nmk\)。反向还要算输入梯度和权重梯度，两次同形矩阵乘法，因此忽略归一化、softmax、RoPE 等后，训练近似 \(C_{train}=3C_{fwd}\)。论文强调这是主矩阵乘法估算，不是实际执行计数。</p></div>
+<div class="formula">$$C(XW)=2nmk.\tag{H1}$$</div>
+<p>对 S 个宽度 d 的 token，若每组 g 个 query 头共享 K/V，则 Q/O 保持 d×d，K/V 投影为 d×d/g：</p>
+<div class="formula">$$\begin{aligned}C_{proj}&=\underbrace{2Sd^2}_{Q}+\underbrace{2Sd(d/g)}_{K}+\underbrace{2Sd(d/g)}_{V}+\underbrace{2Sd^2}_{O}\\&=4(1+1/g)d^2S.\end{aligned}\tag{H2}$$</div>
+<p>注意力不只看 token 数，而看 mask 允许的 query-key 对数 A。每对在每个头做一次长度 \(d_h\) 点积和一次加权 value，\(H_qd_h=d\)，故</p>
+<div class="formula">$$C_{core}=\underbrace{2Ad_hH_q}_{scores}+\underbrace{2Ad_hH_q}_{values}=4dA.\tag{H3}$$</div>
+<p>它与 g 无关：GQA 省投影和缓存，但不会减少已有 pair 上每个 Q 头的读取。</p>
+<p>SwiGLU 的两个输入投影和输出投影各花 \(2Sdd_{ff}\)，所以</p>
+<div class="formula">$$U=XW_{up},\quad G=\operatorname{SiLU}(XW_{gate}),\quad \operatorname{SwiGLU}(X)=(G\odot U)W_{down},\tag{H4}$$</div>
+<div class="formula">$$C_{ffn}=6dd_{ff}S.\tag{H5}$$</div>
+<p>把每 token 投影与 FFN 系数合为 \(\kappa=4(1+1/g)+6d_{ff}/d\)，全局/局部允许对数分别为 \(A_g,A_l\)，训练成本为：</p>
+<div class="formula">$$C_{sample}=3[L\kappa d^2S+4d(L_gA_g+L_lA_l)].\tag{H6}$$</div>
+<h4>三种 mask 的 S 与 A 是怎样推出来的</h4>
+<p>设 K 张图各 B token，文本 T token：</p>
+<ul>
+<li><b>双向：</b>所有图彼此注意力，\(A_g=(KB+T)^2\)；局部为 \(KB^2+T^2\)，S=KB+T。</li>
+<li><b>Diffusion forcing：</b>图 i 读图 1…i，图像对数 \(B^2\sum_{i=1}^K i=B^2K(K+1)/2\)，再加每图读文本 KBT 和文本自身 T²；局部仍是 \(KB^2+T^2\)。</li>
+<li><b>双序列 TF：</b>序列有 K 个 noisy 与 K−1 个 clean 图，所以 \(S=(2K-1)B+T\)。clean 块间对数 \(B^2K(K-1)/2\)，noisy 块读更早 clean 和自身为 \(B^2K(K+1)/2\)，相加正好 \(K^2B^2\)，与双向图像对数相同；但几乎所有 token 都要跑两遍投影与 FFN。</li>
+</ul>
+<p><b>完整数值核算（推算）：</b>5B 配置 d=4096、g=4、\(d_{ff}=3d\)、L=28、全局/局部各 14，所以 \(\kappa=5+18=23\)。K=64、B=256、T=512 时，DF 有 \(S=16896\)，</p>
+<div class="formula">$$A_g=\frac{64\cdot65}{2}256^2+64\cdot256\cdot512+512^2=144{,}965{,}632,$$</div>
+<div class="formula">$$A_l=64\cdot256^2+512^2=4{,}456{,}448.$$</div>
+<p>代入 H6 得投影+SwiGLU 547.66 TFLOPs、attention 102.82 TFLOPs，总计 650.48 TFLOPs，与表 H3 的 650.5 一致。这也解释了 TF 混合数据平均成本为何是 DF 的 1.89 倍、BD 的 1.71 倍：既多了 token，又保留相近的图像 pair 数。</p>
+<p>匹配训练时，TF/DF 每 GPU 每步 38,912 token，BD 35,424 token，32 GPU 跑 130K 步；按固定 512 prompt 和填满 pack 的估计，各组总成本在 TF 的 ±0.4% 内。这是解析估算，不是硬件 profiler 实测。</p>
+<h4>结果与 H.3：成本匹配后，结论才更可解释</h4>
+<p>表 5 中 TF LPIPS .311、MIND 5.84，DF .319/6.83；先 BD 再 TF 为 .298/5.47，略优但多一个阶段；全 BD 上界 .280/5.51 却不支持 KV cache。这支持 Atlas 选择直接 TF，而不是声称它在所有质量指标上超过双向。</p>
+<p>纯噪声训练前已回收到式 (B3)。尺度锚的表 H6 进一步显示：单输入 scale failure 从 50% 降至 2%，两输入起两者约 1%；尺度误差随输入增多迅速下降。A.4 的数学自由度与实验现象在这里闭合：多视差相机已经提供尺度，锚点最重要的场景是单输入。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=54" target="_blank" rel="noopener">附录 H 与式 H1–H6，PDF 第 54–57 页 ↗</a></p></section>
+<section class="note"><h3 id="n-i">22 附录 I 的故事：重建与生成不是两个按钮，而是同一轨迹上的连续变化</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>怎样测量一张目标图有多少已被输入决定？当镜头进入完全未观察区域时，输出应该保持什么、允许变化什么？</div>
+<h4>从 covisibility 到 unseen share</h4>
+<p>目标像素若在至少一个输入视图中看到同一表面点，就受输入几何和外观约束；未看到的内容必须由先验生成。定义 unseen share 为 \(1-\text{covisibility}\)：0 表示全部可见，1 表示全部未见。它不是数据集名称，而是同一轨迹逐帧变化的连续量。</p>
+<div class="dia"><div class="dia-title">示意图：同一输出视图中的重建与生成</div><div class="dia-flow"><div class="dia-box data">输入视图<br>已见表面</div><span>→</span><div class="dia-box enc">重建<br>样本应一致</div><span>＋</span><div class="dia-box pred">未见表面<br>由文本和先验生成</div><span>→</span><div class="dia-box">完整目标视图</div></div><div class="dia-note">本站示意图，用来读附录 I 的横轴；并非把每张图硬分成两种独立任务。</div></div>
+<p>作者选 50 个 DL3DV/Mip-NeRF 360/T&T 场景，每个四输入视图、36 帧轨迹，从高共可见区域走到零共可见区域。每场景四条 caption 共用描述已见区域的前半段，只改未见区域；一条是真实情况，另外三条指定鲜艳、易识别的反事实对象。</p>
+<h4>多样性和文本遵循必须分开测</h4>
+<p>固定 caption 改四个 seed，测 seed diversity；固定 seed 改四个 caption，测 caption diversity。四种样本的均 pairwise LPIPS 涉及 \(\binom42=6\) 对（推算）。忽略文本的模型也可能 seed 差异很大，所以 seed diversity 高不等于会使用文本。</p>
+<p>视觉质量用无参考 Q-SiT；文本遵循用 Gemini 判断 clip 是否显示 caption，并用 Qwen2.5-VL 的 VQAScore 做排序。反事实 caption 中三选一的概率基线为 1/3，四条全选为 1/4。反事实比真实 caption 更有鉴别力，因为模型即使不读文本，也可能靠视频先验补出真实场景。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-i2-covisibility.png" alt="Atlas 附录图 I2：未见比例增加时的文本多样性、种子多样性和视觉质量" width="1150" height="380" loading="lazy"></div><figcaption><b>附录图 I2。怎么看：</b>左图只有 Atlas/GEN3C 随 caption 改变；中图各模型 seed 差异都随未见比例增加；右图只有 Atlas 的 Q-SiT 基本稳定。结论不是“变化越大越好”，而是未见区应能受文本控制，同时已见区不应漂移。</figcaption></figure>
+<p>表 I1 中 Atlas 的反事实/真实 caption Gemini yes 为 .777/.770，GEN3C 为 .595/.680；Atlas 的 VQAScore 反事实 top-1 .902、全部 top-1 .754，均高于随机 .333/.250。FrameCrafter 与 RoGe 虽收到文本，caption diversity 近零，说明输入接口有文本不代表模型实际使用它。</p>
+<p>图 I3–I7 进一步把故事落到场景：卧室里应延续同一房间并补出沙发，泳池大厅应露出文本指定泳池；不同 seed 在未见过花园处可以变化，但回到已见房屋时应重新一致。Atlas 在这些案例中表现更好，不过评价仍依赖选定场景和模型 judges，不能替代真实三维测量。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=58" target="_blank" rel="noopener">附录 I 与图 I1–I7，PDF 第 58–64 页 ↗</a></p></section>
+<section class="note"><h3 id="n-j">23 附录 J 的故事：把相机和时间画成网格，才知道模型控制了什么</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“生成动态世界”怎样拆成固定时间换相机、固定相机改时间，以及两者同时变化？不同基准为什么更适合重建指标或生成分布指标？</div>
+<h4>Cam×Time：沿同一相机路径重排场景时间</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-j1-time-control.png" alt="Atlas 附录图 J1：Bullet、Slow motion、Reverse 和 Zigzag 的相机时间控制" width="550" height="275" loading="lazy"></div><figcaption><b>附录图 J1。怎么看：</b>靛蓝是输入，珊瑚色是目标。Bullet 相机移动但时间冻结；Slow motion 前半段半速；Reverse 时间倒放；Zigzag 前进再倒退。每张目标图是“相机位置 × 场景时间”的一个组合。</figcaption></figure>
+<p>32 个合成角色场景各有 81 帧路径，每隔一帧采样得到 41 帧（五场景 40 帧）。四种模式各构成一个测试；原文省略显式 forward 模式，因为目标就是输入视频本身。输出在 480×832 评分，最终报告四种模式平均。</p>
+<h4>NVDynScene：12×12 网格里的固定时间与共同变化</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-j2-camera-time-grid.png" alt="Atlas 附录图 J2：NVDynScene 的固定时间与相机时间共同变化网格" width="550" height="350" loading="lazy"></div><figcaption><b>附录图 J2。怎么看：</b>网格横轴是时间，纵轴是相机。Fixed time 沿参考时刻的一列测其他 11 个相机；Both vary 沿对角线同时改变二者，并去掉三个已知输入格。它把“换相机”和“换时间”从文字变成可数的任务。</figcaption></figure>
+<p>八个场景各由 12 个同步相机拍 12 个时刻。每次从网格选三个不同相机、不同时间的输入；8 场景×8 组输入×2 种目标集得到 128 个样本。数据没有公布 FPS，因此作者把相邻时刻设为 0.1 秒；这是评价协议选择，不是原始采集帧率。</p>
+<h4>DyCheck 与 AnyViewBench：共可见率降低后，任务从重建转向生成</h4>
+<p>DyCheck 用运动 handheld camera 0 的 64 帧窗口，每隔一帧输入，目标来自静态验证相机，包含输入时刻之间。官方设置为七场景、82 个窗口、3928 帧。AnyViewBench 则给一台同步相机的全部帧，要求另一相机在相同时刻的视图；zero-shot split 有 256 episodes，in-distribution split 有 316。</p>
+<p>四基准的平均 covisibility 分别为 Cam×Time 92.8%、NVDynScene 90.7%、DyCheck 69.9%、AnyViewBench zero-shot 28.2%。前两者大部分目标已被输入看到，所以 LPIPS 很合适；后两者含更多未观察内容，需要 MIND 比较生成分布，不能只奖励像素平均化。</p>
+<h4>基线协议：同样是动态任务，生成路径却不一样</h4>
+<p>4D reconstruction 方法预测或逐视频优化显式 4D 场景；Warp 方法先由几何 warp，再用视频模型补全；Direct 方法直接从输入、相机和时间生成。作者统一输入、目标相机和时间，同时保留各基线支持的窗口和输入格式，不给任何方法目标像素或真值深度。</p>
+<p>论文还逐项复核原发表数字：例如某些方法用整段训练视频、不同分辨率或自有 mask，不能直接拿来排名；只有同协议重跑才进入主表。AnyViewBench 的分布内结果尤其重要，因为 AnyView 见过相应数据源，而 zero-shot 才测试未见过数据集。</p>
+<h4>结果：四组任务都应保留自己的优胜者和失败面</h4>
+<div class="table-wrap"><table><caption>正文表 4 与附录 J5–J8 的主读数；指标均越低越好，除特别注明</caption><thead><tr><th scope="col">基准</th><th scope="col">Atlas</th><th scope="col">最近基线</th><th scope="col">该怎样解释</th></tr></thead><tbody>
+<tr><td>Cam×Time / LPIPS</td><td>.189</td><td>MoVieS .256</td><td>高共可见下 Atlas 兼具重建与时间控制</td></tr><tr><td>NVDynScene / LPIPS</td><td>.236</td><td>Shape of Motion .406</td><td>固定时间与共同变化都纳入平均</td></tr><tr><td>DyCheck / MIND</td><td>16.2</td><td>Vista4D 25.4</td><td>更多未见内容时生成分布更好</td></tr><tr><td>AnyViewBench ZS / MIND</td><td>36.4</td><td>Vista4D 36.8</td><td>差距小；CogNVS 的 SSIM 略高</td></tr><tr><td>AnyViewBench ID</td><td>14.3 dB PSNR、38.7 MIND</td><td>AnyView 17.8 dB、38.8 MIND</td><td><b>Atlas 并非领先：</b>AnyView 在 PSNR/SSIM/LPIPS/DreamSim 更好</td></tr>
+</tbody></table></div>
+<p>在 AnyViewBench 两个 split 上，4D reconstruction 基线在 PSNR、AlexNet LPIPS、DreamSim 和 MIND 上甚至不如复制最近输入。这不是说这些方法没有价值，而是极低共可见目标对显式重建很困难；也说明“复制最近帧”是必须保留的强基线。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=65" target="_blank" rel="noopener">附录 J 与图 J1–J5、表 J1–J8，PDF 第 65–71 页 ↗</a></p></section>
+<section class="note"><h3 id="n-k">24 附录 K 的故事：预训练曲线怎样证明“视图训练在扩展”，又不越过证据</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>早期 checkpoint 没有居中 RoPE 和原生镜头，怎样公平评价？预训练 token 增加后，哪些能力改善、哪些并不单调？</div>
+<h4>先做分辨率与条件对齐，再比较 checkpoint</h4>
+<p>早期 checkpoint 只用方形 256²/512²，缺少 phase 3 的居中 RoPE 和镜头模型，不能直接放到最终基准。作者对每个中间 checkpoint 做 2000 步 phase-3 配方微调，每步 921,600 token，即约 18.432 亿 token 次展示（推算，不代表唯一训练样本数）。</p>
+<p>微调用 AdamW、权重衰减 .01、梯度裁剪 1；raw 与 EMA 权重都从 checkpoint 初始化，但 optimizer state 重新开始。学习率 400 步线性升至 \(3.67\times10^{-6}\) 后恒定。中间 checkpoint 用 raw 权重，因为短微调后的 EMA 表现差；最终 checkpoint 直接用 EMA、不做这次微调。重建采样 50 步+CFG 2.5，Orbia 用 20 步；最终后训练模型则蒸馏到 8 步。</p>
+<h4>重建：输入越多，预训练带来的收益越大</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-k1-reconstruction-scaling.png" alt="Atlas 附录图 K1：不同输入视图数下重建 LPIPS 随预训练 token 比例下降" width="1150" height="530" loading="lazy"></div><figcaption><b>附录图 K1。怎么看：</b>横轴是预训练 token 百分比，对数刻度；纵轴 LPIPS 对数刻度，越低越好。每条线是一种输入数。Mip-NeRF 360 两视图从 .600 到 .420，下降 30%；128 视图从 .403 到 .147，按未舍入数为 63.5%，原文写约 64%（推算）。</figcaption></figure>
+<p>DL3DV 也逐 checkpoint 改善。前端与后端基线不同：Mip-NeRF 360 两视图看 GenRec .469，128 视图看 Mip-Splatting .162；早期 checkpoint 在两端都落后，最后两个才超过对应强基线。这支持“预训练规模帮助模型利用更多输入”，而不是只改善低数据生成。</p>
+<h4>生成：控制提升最大，但最终点并非严格单调</h4>
+<figure class="paper-fig"><div class="imgs one"><img src="atlas-worldlabs/fig/figure-k2-generation-scaling.png" alt="Atlas 附录图 K2：Orbia overall 随预训练规模增加并在末端略回落" width="550" height="390" loading="lazy"></div><figcaption><b>附录图 K2。怎么看：</b>overall 从 2.49% token 的 67.2 到 74.5% 的 83.7，100% 为 83.4，末端回落 .3；后训练再升到 85.8。它支持总体改善，不支持“每增加一点 token 都严格提高”。</figcaption></figure>
+<p>分维度看，相机控制从 59.5 到 90.0，提升最大；视觉质量从 65.8 到 74.0，提升最小且中间有波动。最终后训练相对 100% checkpoint 高 2.4 overall，说明蒸馏与后训练也在最终体验中占一部分，不能把全部能力都归给预训练 token 数。</p>
+<p class="note-links"><a href="https://worldlabs.ai/papers/atlas.pdf#page=72" target="_blank" rel="noopener">附录 K 与表 K1–K2，PDF 第 72–73 页 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">25 收束全文：Atlas 的统一来自哪些接口，限制又在哪里</h3>
+<p>整篇论文可以重新串成一句话：<b>把世界拆成带位姿与时间的视图 block，用式 (1) 决定块怎样接续，用 rectified flow 学习每块内容，用 RICE/RoPE/尺度锚决定块在何时何地，再用自回归历史和层级 rollout 把已生成世界变成下一块的条件。</b></p>
+<p>附录 A 给出网络与几何证明，B 给出训练目标和少步学生，C 解决长序列工程，D 定位相关路线，E/F 建立重建与生成评价，G 把视图接到深度和 Gaussian，H 核算成本与设计选择，I/J/K 分别验证连续约束光谱、时空控制和预训练扩展。每个附录都在补正文的一条因果链，而不是独立附录展览。</p>
+<div class="note-warn"><b>最终边界：</b>层级 rollout 需要预先知道目标路径，不适合直接等同于实时动作响应；长滚动漂移与高 FPS flicker 未被消除；相机位姿是输入而非输出；Atlas-3D 的深度/Gaussian 仍受评价器、位姿来源和数据生成方式影响。官方当前称代码与权重计划 2027 年初发布，在此之前本页不提供“已复现”的暗示。</div>
+<p class="note-links"><a href="https://worldlabs.ai/blog/atlas-paper" target="_blank" rel="noopener">官方博客、演示与后续开放说明 ↗</a></p></section>
+</div>
+<h2 id="authors">作者与贡献者</h2>
+<p>原文以 Atlas Team 署名，World Labs 为机构。以下保留原文分组；Core Contributors、Contributors 和 Interns 各组内按字母顺序排列并等贡献。</p>
+<div class="author-cards">
+<div class="author-card senior"><b>Project Leads</b><div class="aff">Keunhong Park† · Justin Johnson† · Ben Mildenhall†</div>负责项目领导。</div>
+<div class="author-card"><b>Core Contributors</b><div class="aff">Panini Bhamidipati · Jason Bunk · Minhao Chen · Zeyi Chen · Jen-Hao Cheng · Karan Desai · Mohamed El Banani · Raghav Garg · Nikunj Gupta · Winnie Lin · Baqiao Liu · Bailey Miller · Eryn Qian · Katja Schwarz · Gowthami Somepalli · Chris Wendler · Chao-Yuan Wu · Chongjie Ye · Hao Zhang · Bingbing Zhuang</div>原文标记为 *。</div>
+<div class="author-card"><b>Contributors</b><div class="aff">Daniel Chao · Mukesh Hira · Yi Hua · Eunjae Kim · Neilson Koerner-Safrata · Oscar Lorentzon · Anushka Sagar · Joned Sarwar · Madhumitha Sivaraj · Vibhaa Sivaraman · Andreas Sundquist · Zach Teed · David Tian · Jos van der Westhuizen · Yunhua Zhang · Yufeng Zhou</div>原文标记为 §。</div>
+<div class="author-card"><b>Interns</b><div class="aff">Martin Casado · Bardienus Duisterhof · Sheldon Lewis · Alexander Mcneilly · David Pantera</div>原文标记为 ◦。</div>
+<div class="author-card senior"><b>Scientific Leadership</b><div class="aff">Li Fei-Fei‡ · World Labs</div>原文标记为 ‡。本页不加入无法从原文和官方主页确认的个人履历。</div>
+</div>
+<h2 id="impact">公开状态与后续</h2>
+<ul><li><b>发表：</b>2026-12 World Labs 技术报告；官方博客的 citation 仍是 arXiv 占位符，因此本页不填写虚构编号。</li><li><b>代码与权重：</b>官方博客称计划 2027 年初发布；当前以论文和官方演示为依据。</li><li><b>指标：</b>无有效 arXiv ID，不手工编造 Semantic Scholar 引用数；书架卡片的摘要来自注册表。</li></ul>
+<h2 id="more">延伸阅读</h2>
+<ul><li><a href="../index.html">返回论文书架</a></li><li><a href="overview-view-synthesis.html">视角合成与三维重建分类总览</a></li><li><a href="abot-world-0-5.html">ABot-World-0.5：对照动作驱动的交互世界模型</a></li><li><a href="roformer.html">RoPE：理解旋转位置编码的基础</a></li><li><a href="https://arxiv.org/abs/2209.03003" target="_blank" rel="noopener">Rectified Flow：直线路径与流生成 ↗</a></li><li><a href="https://arxiv.org/abs/2311.18828" target="_blank" rel="noopener">DMD：分布匹配蒸馏的原始方法 ↗</a></li></ul>
+<p class="license-note">本页为中文精读与推导笔记，并非逐句官方翻译。原图取自 World Labs PDF 并按页裁切，图内内容未修改；原文未单独标注图件许可，依据项目“无明确限制时原图优先”的约定用于评论与教学。补充示意图均另标本站绘制。推导补全与计算为本站所作，若与原文存在差异以原 PDF 为准：<a href="https://worldlabs.ai/papers/atlas.pdf" target="_blank" rel="noopener">固定来源 PDF</a>。</p>
+</main></div><footer class="site-footer">Research Atlas · 论文精读</footer></body>
+</html>

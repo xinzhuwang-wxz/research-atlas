@@ -679,6 +679,19 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "view-synthesis",
+      "title": "视角合成与三维重建",
+      "short": "视角合成与 3D",
+      "overview": "papers/overview-view-synthesis.html",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "把带相机与时间的视图作为世界接口，连接稀疏到密集重建、生成先验、深度与 Gaussian，并核查几何条件、长程一致性和评价证据。",
+      "reading_order": ["atlas-worldlabs"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6065,6 +6078,26 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/abot-world-0-5.html",
       "tldr": "ABot-World-0.5 用 PhysTracer、EventAlign 和物理引导 RSI 学习动作—物理后果—后续状态的连续链条，并以渐进蒸馏和流式解码支持实时交互；数据扩展显著提高物理评分，但长期记忆、多智能体反应和独立真实验证仍是边界。",
       "tags": ["交互世界模型", "物理智能", "EventAlign", "音视频生成"]
+    },
+    {
+      "id": "atlas-worldlabs",
+      "track": "view-synthesis",
+      "kind": "paper",
+      "lane": "",
+      "title": "Atlas",
+      "full_title": "Atlas: Autoregressive View Synthesis from Reconstruction to Generation",
+      "authors": ["Atlas Team"],
+      "org": "World Labs",
+      "date": "2026-12",
+      "venue": "World Labs 技术报告",
+      "links": [
+        { "label": "原始 PDF", "url": "https://worldlabs.ai/papers/atlas.pdf" },
+        { "label": "官方解读", "url": "https://worldlabs.ai/blog/atlas-paper" }
+      ],
+      "page": "papers/atlas-worldlabs.html",
+      "reading": "papers/atlas-worldlabs.html",
+      "tldr": "Atlas 用逐帧自回归扩散统一重建与生成，以 RICE、RoPE 和尺度锚表达相机、时间与场景尺度，并通过 2D 视图预训练迁移到深度和 3D Gaussian。其证据覆盖稀疏到密集 NVS、动态时空和长程 rollout，但实时交互、位姿估计与长时漂移仍是边界。",
+      "tags": ["视角合成", "三维重建", "RICE", "自回归扩散", "附录推导"]
     }
   ],
   "edges": [
