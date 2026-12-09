@@ -8,6 +8,10 @@
 <script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <link rel="stylesheet" href="../assets/css/atlas.css">
+<style>
+pre.src-lines { tab-size: 2; }
+pre.src-lines .ln { display: inline-block; min-width: 3.2em; margin-inline-end: 1.1em; text-align: right; color: var(--text-3); user-select: none; }
+</style>
 <script defer src="../registry.js"></script>
 <script defer src="metrics.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -96,6 +100,44 @@
 <tr><td>246–280</td><td>把取消信号接到 <code>agent.abort()</code>；<code>runAgent</code> 驱动到 idle</td><td>已经取消时不应再发模型请求；普通完成、失败和主动停止必须分别记账</td></tr>
 <tr><td>282–321</td><td><code>drain</code> 等事件写完，<code>flushTail</code> 补齐历史，发 terminal frame；<code>finally</code> 解绑、清 PTC 上下文并完成指标</td><td>先排空再终止，避免事件丢失；即使抛错也结清 busy time 和监听器</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/pi-turn-runner.ts#L178-L184" target="_blank" rel="noopener">pi-turn-runner.ts L178–184</a>：先创建本轮状态</p>
+<pre class="src-lines" data-start="178"><code class="lang-ts">      const turn = newTurn(input, {
+        allocator: this.messageIdAllocator,
+        nowMs: this.now,
+        logger: this.logger,
+        metrics: recorder,
+        ...(llmCapture ? { llmCapture } : {}),
+      });</code></pre>
+<p>这里没有模型权重或 tensor 形状：<code>input</code> 是本轮模型、工具、历史与调用上下文，<code>newTurn</code> 产出本轮执行状态。可选的 <code>llmCapture</code> 只在存在时展开，避免改变无 Inspector 时的默认行为。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/pi-turn-runner.ts#L218-L244" target="_blank" rel="noopener">pi-turn-runner.ts L218–244</a>：hook、串行事件队列与 PTC 在这里汇合</p>
+<pre class="src-lines" data-start="218"><code class="lang-ts">      // 步骤 4 —— 给 Agent 装 hook。tool hook 包裹 tool 执行的前后；LLM hook
+      // 包裹每次模型调用，并把 compaction / 消息重写经由 history cursor 回灌。
+      setToolHooks(agent, turn);
+      setLLMHook(agent, turn, history);
+
+      // 步骤 5 —— 订阅 Agent 的事件流。pi 的并行 tool call 可能从不同的 promise
+      // 分支结束，所以 `subscribeEvents` 把每个 AgentEvent 都汇入同一个串行队列：
+      // 经 bridge 翻译事件、把产出的 RuntimeEvent flush 给 writer、在 message /
+      // tool 边界驱动 history.flushTail()、并执行 onStepEnd hook。单一队列保证
+      // RuntimeEvent 的顺序与旧的单体 runner 完全一致。后面的 `events.drain()`
+      // 等待的就是这个队列。
+      const events = subscribeEvents(agent, turn, history, this.now);
+      ptcExecutor = createPtcToolExecutor({
+        agent,
+        turn,
+        emit: events.dispatch,
+        nowMs: this.now,
+        // PTC child events go through the serialized dispatch, not
+        // agent.subscribe, so the capture relay needs them separately.
+        ...(relayToCapture ? { observeChildLifecycle: relayToCapture } : {}),
+        // Host hook over the child display copy only; the program's own value
+        // and the model-visible result never pass through it.
+        ...(input.toolConfig.context.shapePtcChildDisplayResult
+          ? { shapePtcChildDisplayResult: input.toolConfig.context.shapePtcChildDisplayResult }
+          : {}),
+      });
+      input.toolConfig.context.ptcExecutor = ptcExecutor;</code></pre>
+<p>读这段时抓住三个写入：<code>setToolHooks/setLLMHook</code> 改变调用生命周期，<code>subscribeEvents</code> 固定事件顺序，<code>context.ptcExecutor</code> 把本轮 PTC 能力交给工具。最后一个赋值是本轮上下文副作用，终止时会清掉，防止能力泄漏到别的 turn。</p>
 <p><b>拼回原图：</b>图 3 的 Token Layer 并不替换这段循环，而是在构造工具、调用模型和写历史时改变输入量；Attention Layer 则在其上方创建多个独立 session，再把结构化报告送回一个持久协调会话。Leverage Layer 向这些 session 提供技能与工具。三层共享同一条执行底座，不是三个模型。</p>
 <div class="note-warn"><b>源码快照不是 benchmark 复现。</b>本页只做了静态源码核对；本地源码按固定 commit 补齐所读文件，没有执行完整 monorepo 构建或真实 M4 推理。第三方 pi 和 sandbox-runtime 有各自许可证与上游实现；不能把 import 到一个包名当成已核验其全部内部逻辑。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=4" target="_blank" rel="noopener">英文原文 §1.2–1.3 ↗</a></p>
@@ -280,6 +322,27 @@ E_P=\frac{W_P}{A_{0P}-\sum_c(\Lambda_c-1)(B_c+M_c)}.
 $$</div>
 <p>代码固定 \(k_1=1.5,b=.75\)。词频增大时，分式趋近 \((k_1+1)/k_1\)，因此不会无限线性奖励重复；长文档分母更大，避免“写得长”天然占优。源码还对完整名字匹配加 100 分，对名字词项按 IDF 加权，并支持 server namespace 和正则的硬过滤。<a class="src" href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/search-index.ts#L141-L212" target="_blank" rel="noopener"><code>search-index.ts:141–212</code></a></p>
 <p><b>本站推算一个 BM25 分项：</b>取 \(N=162,n_t=2\)，得 IDF \(=\ln(65.2)\approx4.177\)。若 \(f=1,|d|=100,\overline{dl}=80\)，分母为 \(1+1.5(.25+.75\times100/80)=2.78125\)，该项贡献约 \(4.177\times2.5/2.78125=3.755\)。实际总分还要遍历去重后的查询词，并按名字规则加分。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/search-index.ts#L141-L158" target="_blank" rel="noopener">search-index.ts L141–158</a>：公式在真实检索器里的样子</p>
+<pre class="src-lines" data-start="141"><code class="lang-ts">  const N = docs.length;
+  const df = new Map&lt;string, number&gt;();
+  for (const d of docs) for (const t of d.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
+  const avgdl = N === 0 ? 0 : docs.reduce((s, d) =&gt; s + d.len, 0) / N;
+  const idf = (t: string): number =&gt; {
+    const n = df.get(t) ?? 0;
+    return Math.log(1 + (N - n + 0.5) / (n + 0.5));
+  };
+
+  function bm25(queryTokens: string[], d: Doc): number {
+    let score = 0;
+    for (const qt of new Set(queryTokens)) {
+      const f = d.tf.get(qt) ?? 0;
+      if (f === 0) continue;
+      const denom = f + BM25_K1 * (1 - BM25_B + (BM25_B * d.len) / (avgdl || 1));
+      score += idf(qt) * ((f * (BM25_K1 + 1)) / denom);
+    }
+    return score;
+  }</code></pre>
+<p>逐行对应上文：先算文档数与每个词的 document frequency，再求平均长度；<code>f === 0</code> 时跳过无匹配词，<code>avgdl || 1</code> 防空索引除零。返回的是标量相关性分数，随后才经过名字 boost、过滤、排序和 topK，而不是直接调用工具。</p>
 <div class="note-pre"><b>为什么还需要一个不超过 2,000 token 的目录？</b><p>离线检索中，中文关键词查英文 schema 的 Recall@5 只有 0.111，而精确名字 24/24 命中。目录按 server 给出完整列表或一行工具数量，避免“只看到部分工具就以为别的工具不存在”。目录是召回与导航补偿，不是 BM25 的证明。</p></div>
 <h4>源码精读：从工具数组到可发送的计划</h4>
 <div class="table-wrap" tabindex="0" role="region" aria-label="Tool Search plan 源码"><table><caption><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/plan.ts#L40-L243" target="_blank" rel="noopener"><code>mcp-disclosure/plan.ts</code></a> 的连续逻辑</caption><thead><tr><th scope="col">行 / 语句</th><th scope="col">它具体做什么</th><th scope="col">对账单的下游影响</th></tr></thead><tbody>
@@ -290,8 +353,60 @@ $$</div>
 <tr><td>165–197</td><td>计算候选数、估计 token，满足 <code>overCount || overTokens</code> 才自动延期；再生成 inline、deferred registry 和搜索索引</td><td>工具定义从每请求 \(D_j\) 转成按需查询结果</td></tr>
 <tr><td>204–213、216–243</td><td>构造窗口起始/延续结果和 availability notice；<code>freshPlan</code> 建立 deferred map 并复用索引</td><td>变化在消息尾部追加，不修改已冻结目录；模型仍能知道可用性</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/plan.ts#L165-L189" target="_blank" rel="noopener">plan.ts L165–189</a>：延期不是默认开启，而是明确满足条件后的决策</p>
+<pre class="src-lines" data-start="165"><code class="lang-ts">  const candidates = entries.filter(
+    ({ tool, source }) =&gt;
+      source === 'configured' &amp;&amp; tool.def.loading !== 'default' &amp;&amp; !explicitlyDeferred(tool),
+  );
+  const eligible = Boolean(
+    options?.enabled &amp;&amp;
+    model &amp;&amp;
+    modelInWhitelist(model.provider, model.id, options.modelWhitelist) &amp;&amp;
+    candidates.length &gt;= options.minDeferCount,
+  );
+  const overCount = candidates.length &gt; MAX_INLINE_CONFIGURED_TOOLS;
+  const overTokens =
+    (budgetTokens !== undefined || validContext) &amp;&amp;
+    candidates.reduce((sum, { tool }) =&gt; sum + estimate(tool.def), 0) &gt; thresholdTokens;
+  const automaticallyDefer = eligible &amp;&amp; (overCount || overTokens);
+  const autoDecision: McpAutoDeferDecision | undefined = eligible
+    ? automaticallyDefer
+      ? 'deferred'
+      : 'inline'
+    : undefined;
+  const deferredEntries = entries.filter(
+    ({ tool, source }) =&gt;
+      explicitlyDeferred(tool) ||
+      (automaticallyDefer &amp;&amp; source === 'configured' &amp;&amp; tool.def.loading !== 'default'),
+  );</code></pre>
+<p>这段正好对应“输入 → 决策 → 输出”：<code>candidates</code> 是允许延期的工具；<code>eligible</code> 同时要求开关、模型 whitelist 和最小候选数；<code>overCount</code> 与 <code>overTokens</code> 任一满足才自动延期。输出 <code>deferredEntries</code> 还保留显式 on-demand 项，随后交给索引和窗口逻辑。</p>
 <h4>执行不是绕过权限的“后门”</h4>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/mcp-invoke.ts#L62-L183" target="_blank" rel="noopener"><code>mcp-invoke.ts</code></a> 要求 <code>tool_name</code> 与 Host 绑定的不透明 <code>tool_ref</code> 二选一，参数可用对象或保类型的 JSON 字符串。Host 先解析目标并校验原 schema；对 <code>tool_ref</code> 还用对象作键存入一次性授权快照，执行时取走即失效。普通名字的传输修复只处理字符串化标量、数组包装等可逆类型问题；修复后仍必须通过 schema。最终调用的是被解析出的 <code>target.impl.execute</code>，不是任意名字动态执行。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/mcp-disclosure/mcp-invoke.ts#L161-L183" target="_blank" rel="noopener">mcp-invoke.ts L161–183</a>：先校验，再快照，再一次性授权</p>
+<pre class="src-lines" data-start="161"><code class="lang-ts">  const mismatch = schemaMismatch(
+    resolution.inputSchema,
+    resolution.selector,
+    resolution.arguments,
+    resolution.selectorKind === 'tool_ref',
+  );
+  if (mismatch) return { kind: 'error', message: mismatch };
+  let authorizedArguments: Record&lt;string, unknown&gt;;
+  try {
+    authorizedArguments = structuredClone(resolution.arguments);
+  } catch {
+    return { kind: 'error', message: 'Host-bound arguments could not be snapshotted safely.' };
+  }
+  const snapshotMismatch = schemaMismatch(
+    resolution.inputSchema,
+    resolution.selector,
+    authorizedArguments,
+    resolution.selectorKind === 'tool_ref',
+  );
+  if (snapshotMismatch) return { kind: 'error', message: snapshotMismatch };
+  metadata.authorizedInputs.set(parsed, { ...resolution, arguments: authorizedArguments });
+  return resolution;
+}</code></pre>
+<p>注意第二次 <code>schemaMismatch</code> 检查的是 <b>克隆后的参数</b>，所以 host 不是只验证一份随后可能被改写的对象。<code>WeakMap</code> 以当前输入对象为键保存一次性授权；真正执行时取走授权，不能让后续另一份输入复用同一上下文。</p>
 <div class="note-warn"><b>延期不是零成本。</b>模型要多发搜索请求，还要正确理解返回 schema。报告主套件首次有效调用从第 2.9 推迟到 3.9 请求，总请求数从 13.3 增至 16.8；节省来自后续每轮不再重读约 43k 工具 token，而不是搜索动作免费。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=11" target="_blank" rel="noopener">英文原文 §3.2 ↗</a> · <a href="#n-12">实验与冻结窗口见下一节</a></p>
 </section>
@@ -333,11 +448,131 @@ return { summaries };</code></pre>
 <tr><td>354–380</td><td>安装工具 SDK 后立即取走并删除内部 decoder；执行 <code>wrapCode(input.code)</code>、解析 Promise、驱动作业队列，最后只读取编码后的返回 JSON 和未决请求 id。</td></tr>
 <tr><td>385–412</td><td>异常映射为取消、超时或 guest error；<code>finally</code> 停止并拒绝未完成调用、释放句柄、销毁 context/runtime。销毁失败可报告，但不能把已经生成的结果替换为“结果丢失”。</td></tr>
 </tbody></table></div>
+<p class="code-title" id="code-quickjs">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/agent-host/runner/ptc/quickjs-runtime.ts#L287-L335" target="_blank" rel="noopener">quickjs-runtime.ts L287–335</a>：guest 的工具调用怎样跨到 host</p>
+<pre class="src-lines" data-start="287"><code class="lang-ts">  runtime.setMemoryLimit(input.maxHeapBytes);
+  runtime.setInterruptHandler(checkInterrupted);
+  if (input.scriptRoots) {
+    installPtcScriptModuleLoader(runtime, input, input.scriptRoots, compute.measure);
+  }
+  input.signal.addEventListener('abort', abort, { once: true });
+
+  try {
+    const names = new Set(input.tools.map((tool) =&gt; tool.name));
+    const callback = context.newFunction('__ptcCall', (nameHandle, argsHandle) =&gt; {
+      const deferred = context.newPromise();
+      try {
+        const name = context.getString(nameHandle);
+        const argsJson = context.getString(argsHandle);
+        if (!names.has(name)) throw new Error(`Tool is not available to PTC: ${name}`);
+        if (stopped || input.signal.aborted) throw new Error('PTC execution stopped.');
+        const requestId = `ptc-${++callCount}`;
+        if (callCount &gt; input.maxToolCalls) {
+          // Over the budget the call is refused without running, and the program
+          // keeps going: earlier results stay usable instead of being discarded
+          // with a stopped program. The host counts each refusal for the outer note.
+          input.onLimitExceeded?.('tool_calls');
+          // Delivered from a host microtask, never inside this callback: guest
+          // frames are on the stack here, and resolving with an object looks
+          // up `then` on it, which guest code can turn into an accessor that
+          // calls tools again and so re-enters this callback without bound
+          // (the runtime then aborts at teardown with
+          // list_empty(&amp;rt-&gt;gc_obj_list) and the result is lost). From a
+          // microtask such an accessor runs once per refusal, within the
+          // compute budget.
+          refusals.set(requestId, deferred);
+          queueMicrotask(() =&gt; settleRefusal(requestId));
+          return deferred.handle;
+        }
+        pending.set(requestId, deferred);
+        const delivery: Promise&lt;void&gt; = (async () =&gt; {
+          try {
+            settleDeferred(
+              requestId,
+              deferred,
+              await input.callTool({ requestId, name, argsJson }),
+            );
+          } catch (error) {
+            rejectDeferred(requestId, deferred, error);
+          } finally {
+            pendingDeliveries.delete(requestId);
+          }
+        })();
+        pendingDeliveries.set(requestId, delivery);</code></pre>
+<p>这里同时有两种边界：runtime 的内存与计算中断保护资源，<code>names</code> 限制本轮可用工具。<code>__ptcCall</code> 并不直接执行工具，它创建请求 id、保存 Promise，再等待 <code>input.callTool</code> 的宿主结果。超过调用预算走独立的 <code>refusals</code>，已有 <code>pending</code> 结果不会因后来的拒绝被清空。</p>
 <h4>② 子调用重新绑定真实 parent，权限不是 guest 自己声明的</h4>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/ptc-tool-executor.ts#L77-L278" target="_blank" rel="noopener"><code>ptc-tool-executor.ts</code></a> 先用 parent tool-call id 在真实 assistant message 中定位 parent；找不到或本轮没启用 PTC 就拒绝。随后从当前 turn 重新查真实工具，构造只含这个 child tool 的 context，并传入宿主原 before/start/after hooks。核心 <code>executeToolCall(...)</code> 与 parent 共同维持权限、校验和生命周期。guest 不能借伪造 session id 得到另一会话的目录或工具。</p>
 <p>批级时钟用 assistant message 作 <code>WeakMap</code> 键。默认 wall clock 为 <b>120 秒</b>，最大 <b>3,600 秒</b>；后续 <code>run_code</code> 可以提高同一批的上限，却不重新从当前时刻计时，因而不能靠拆分程序无限续时。权限等待可以暂停批时钟，Bash 子任务仍受同一 deadline 约束。<a class="src" href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/tools/ptc.ts#L195-L233" target="_blank" rel="noopener"><code>tools/ptc.ts:195–233</code></a></p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/ptc-tool-executor.ts#L91-L116" target="_blank" rel="noopener">ptc-tool-executor.ts L91–116</a>：同一个 assistant batch 只能延长时钟，不能重新开始</p>
+<pre class="src-lines" data-start="91"><code class="lang-ts">  const getClock = (parentToolCallId: string, wallClockMs?: number): BatchClock | undefined =&gt; {
+    if (!options.turn.input.toolConfig.ptcTools) return undefined;
+    const parent = findParent(parentToolCallId);
+    if (!parent) return undefined;
+    // Re-resolved here too, so no caller can push the deadline past the maximum.
+    const requested = wallClockMs === undefined ? undefined : resolvePtcWallClock(wallClockMs).ms;
+    const existing = batches.get(parent);
+    if (existing) {
+      // Raise, never restart: the batch keeps its first start, so splitting
+      // work across several run_code calls in one response gains no time.
+      if (requested !== undefined &amp;&amp; requested &gt; existing.wallClockMs) {
+        existing.wallClockMs = requested;
+      }
+      return existing;
+    }
+    const created: BatchClock = {
+      id: `ptc_batch_${++nextBatchId}`,
+      startedAtMs: options.nowMs(),
+      wallClockMs: requested ?? PTC_DEFAULT_WALL_CLOCK_MS,
+      pauseCount: 0,
+      pausedSinceMs: undefined,
+      pausedMs: 0,
+    };
+    batches.set(parent, created);
+    return created;
+  };</code></pre>
+<p><code>batches</code> 以真实 parent 为键；如果已有 clock，只更新更大的 wall-clock 上限，<code>startedAtMs</code> 保持首次创建时间。这里既恢复了真实调用身份，也防止同一回答拆成多个 <code>run_code</code> 后重复领取预算。</p>
+<p class="code-title">源码直读 · 同文件 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-core/src/pi-turn-runner/ptc-tool-executor.ts#L247-L261" target="_blank" rel="noopener">L247–261</a>：最终仍进入正常工具生命周期</p>
+<pre class="src-lines" data-start="247"><code class="lang-ts">      try {
+        const finalized = await executeToolCall(
+          childContext,
+          parent,
+          toolCall,
+          lifecycleConfig,
+          request.signal,
+          emitChildLifecycleEvent,
+          {
+            parentToolCallId: request.parentToolCallId,
+            ...(request.parentDescription?.trim()
+              ? { parentDescription: request.parentDescription.trim() }
+              : {}),
+          },
+        );</code></pre>
+<p>这里的 <code>parent</code> 是先前从真实 assistant message 找到的，不是 guest 传来的伪造对象；<code>lifecycleConfig</code> 带宿主 before/start/after hooks，<code>emitChildLifecycleEvent</code> 再把子调用事件送回同一串行队列。</p>
 <h4>③ TypeScript 是读给模型的接口，不是放松校验的理由</h4>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/agent-host/runner/ptc/tool-sdk.ts#L175-L223" target="_blank" rel="noopener"><code>tool-sdk.ts</code></a> 为每个真实工具生成 <code>Promise&lt;ToolResult&lt;...&gt;&gt;</code> 签名，给本地读、写、Bash、computer 等输出补类型声明，保留参数描述。返回类型明确含 <code>status</code>、<code>isError</code>、<code>output/data</code>、截断与错误字段，程序应先判断错误再使用数据。真正 admission 仍以原 JSON Schema 为准；25k–44k 的 JSON Schema 可压成约 13k–17k 的 TypeScript 声明，所以 PTC turn 的延期阈值按窗口比例而不是固定 JSON budget。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/agent-host/runner/ptc/tool-sdk.ts#L202-L223" target="_blank" rel="noopener">tool-sdk.ts L202–223</a>：模型看到的返回类型与真实校验同时保留</p>
+<pre class="src-lines" data-start="202"><code class="lang-ts">  return [
+    'type ToolResult&lt;T = Record&lt;string, unknown&gt; | undefined&gt; = {',
+    '  status: "complete" | "truncated" | "resized" | "omitted" | "failed" | "unverified"; // check it first',
+    '  isError: boolean; // always present; check it before using output or data',
+    "  output?: string; // tool text: command output, search results, read lines with line-number prefixes (file text is data.content); on failure the tool's own error text",
+    '  data: T; // native tools: the type below, {} when the call did not run or a hook changed the result; MCP: structuredContent or undefined',
+    '  refs?: Array&lt;{ uri: string; mimeType?: string }&gt;;',
+    '  // only says whether output was cut; it never contains the tool text',
+    '  truncation: { truncated: boolean | "unknown"; hasMore?: boolean; nextOffset?: number; offsetUnit?: string; fullOutputPath?: string; continuationHint?: Record&lt;string, unknown&gt; };',
+    '  error?: { code: string; message: string; retryable?: boolean; toolCallId: string; raw?: unknown }; // only when isError',
+    '};',
+    ...new Set(tools.flatMap((tool) =&gt; declarations(dataType(tool)))),
+    ...signatures.flatMap(({ aliases }) =&gt; aliases),
+    'declare const tools: {',
+    ...tools.flatMap((tool, index) =&gt; [
+      ...tool.def.description.split('\n').map((line) =&gt; `  // ${line}`),
+      ...(signatures[index]?.lines ?? []),
+    ]),
+    '};',
+    "// Arguments are validated against each tool's schema when called; an invalid argument returns isError.",
+  ].join('\n');
+}</code></pre>
+<p>这是“生成声明文本”的函数，不是运行时结果类型本身。数组先列通用 <code>ToolResult</code>，再按真实工具去重数据类型和引用，最后展开 <code>tools</code> 的签名与描述；末行明确告诉模型，参数仍按各工具 schema 校验。类型文本让程序能处理错误和截断，并不会把非法输入变成合法调用。</p>
 <div class="note-warn"><b>PTC 不自动合并一切。</b>用户交互、会话控制、技能加载、<code>tool_search</code> 和子 Agent 分派仍是 top-level；并行工具结果最终仍进入同一个串行事件队列。沙盒限制也不代替权限：每个真实工具仍照常审批，浏览器与外部提交还有自己的边界。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=13" target="_blank" rel="noopener">英文原文 §3.3 ↗</a></p>
 </section>
@@ -367,6 +602,71 @@ return { summaries };</code></pre>
 <li><code>commitSkillCatalogTurn</code> 记录本轮 view 和通知；rewind 后 told state 不再可信，下一次重新发完整 deviation，避免模型以为已删除技能仍可用。</li>
 <li>只有需要新窗口时才读使用频率并生成新 render；因此反复 turn 不会仅因时间或使用统计变化而重写前缀。</li>
 </ol>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/skill-catalog-window/plan.ts#L139-L201" target="_blank" rel="noopener">skill-catalog-window/plan.ts L139–201</a>：只读调用不提交，续窗时复用旧 render</p>
+<pre class="src-lines" data-start="139"><code class="lang-ts">export async function planSkillCatalogWindow(
+  input: SkillCatalogWindowPlanInput,
+): Promise&lt;SkillCatalogWindowPlan&gt; {
+  const live = skillSnapshot(input.entries);
+  if (!input.commit) return planReadOnly(input, live);
+
+  const state = skillCatalogSessionState(input.sessionId);
+  if (input.historyHasNotice)
+    noteSkillCatalogNoticeInHistory(input.sessionId, input.historyHasNotice);
+  const turnChange = { previous: state.turn?.live, live };
+  const current = state.window;
+  let reason: RestartReason | undefined = current
+    ? restartReason(state, current, input)
+    : startReason(state, input.firstTurn);
+  // Turning the freeze off (the rollback switch) shows the live catalog from now
+  // on, but the newest update may still say a Skill is unavailable: one all-clear
+  // update supersedes it, then shadow Turns send none.
+  const leavingFreeze = !input.freeze &amp;&amp; state.turn !== undefined &amp;&amp; !state.turn.shadow;
+
+  let continued:
+    | {
+        deviation: SkillDeviations;
+        /** What the update states against the catalog the prompt shows. */
+        noticeDeviation: SkillDeviations;
+        render: LocalSkillsCatalogRenderResult;
+        view: TurnSkillView;
+        notice?: string;
+      }
+    | undefined;
+  if (current &amp;&amp; !reason) {
+    try {
+      const deviation = skillDeviation(current.entries, live, state.addedInWindow);
+      const availability = input.freeze
+        ? skillAvailability(skillToldState(state), deviation, live, state.changedInWindow)
+        : leavingFreeze
+          ? skillAvailability(skillToldState(state), NO_DEVIATION, live)
+          : undefined;
+      const render = input.freeze ? current.render : freshRender(input, current);
+      continued = {
+        deviation,
+        noticeDeviation: input.freeze ? deviation : NO_DEVIATION,
+        render,
+        view: viewOf(input, live, render, current),
+        ...noticeFor(input, availability),
+      };
+    } catch {
+      reason = 'error';
+    }
+  }
+
+  if (continued) {
+    commitSkillCatalogTurn(state, {
+      window: undefined,
+      notice: continued.notice
+        ? { text: continued.notice, deviation: continued.noticeDeviation }
+        : undefined,
+      view: continued.view,
+    });
+    return {
+      catalog: continued.render.catalog,
+      ...(continued.notice ? { notice: continued.notice } : {}),
+      render: continued.render,
+      outcome: outcomeOf('continued', undefined, continued.deviation, input, turnChange),</code></pre>
+<p>这段连续截取到 201 行的 return 字段为止，函数在后续才完整结束。关键是两条分支：<code>commit=false</code> 直接进入只读路径；已有窗口可续时，目录正文继续使用 <code>current.render</code>，变化只通过 availability notice 提交。也就是说，状态记录、模型通知和冻结正文不是同一件事。</p>
 <p>技能过多时，两个核心指南保留完整描述，其他启用技能至少保留名字；完整描述按 30 天半衰期的使用分数分配 \(\min(2\%\times window,5000)\) token 预算，描述本身最长 1,024 字符。报告在 61 个真实技能（17 built-in、44 user）上重放请求组装：不冻结时，增删或改描述会在第 863–4,531 token 附近首次分歧；冻结后 system prompt 在每种场景逐字节一致，新通知只需 140–296 token。</p>
 <div class="table-wrap" tabindex="0" role="region" aria-label="技能目录冻结重放"><table><caption>报告表 5：61 技能、512k 窗口、stub provider，估计 token</caption><thead><tr><th scope="col">两轮之间的变化</th><th scope="col">不冻结：首个不同 token</th><th scope="col">不冻结：其后 prompt</th><th scope="col">冻结后通知</th></tr></thead><tbody>
 <tr><td>增加一技能</td><td>1,068</td><td>5,737</td><td>142</td></tr>
@@ -392,6 +692,66 @@ return { summaries };</code></pre>
 <tr><td>配对测量</td><td><code>measurePair</code> 同时测 before/after；若附 subagent 后过大，移除这部分再测</td><td>知道实际省下多少，而不是用摘要长度猜</td></tr>
 <tr><td>最终 admission</td><td>最终请求仍不满足限制时抛 <code>POST_ADMISSION_FAILED</code>；通过后才返回 replacement、summary、测量和 usage</td><td>“调用过总结模型”不等于“下一轮一定能运行”</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/harness/src/compaction/algorithm/compact-context.ts#L120-L177" target="_blank" rel="noopener">compact-context.ts L120–177</a>：完整的一次替换决策</p>
+<pre class="src-lines" data-start="120"><code class="lang-ts">export async function compactContext(
+  originalInput: CompactContextInput,
+): Promise&lt;CompactContextDecision&gt; {
+  validateInput(originalInput);
+  const input = withSettledToolRounds(originalInput);
+  input.signal?.throwIfAborted();
+  const instructions = input.instructions?.trim() || undefined;
+
+  const generated = await generateCheckpoint(input, instructions);
+  input.signal?.throwIfAborted();
+  const validated = validateCheckpointGeneration(generated.generation, generated.maxOutputTokens);
+  const subagents = await captureSubagents(input);
+  input.signal?.throwIfAborted();
+  const earlierFiles = await resolveEarlierFiles(input);
+  input.signal?.throwIfAborted();
+  const reminder = input.checkpointReminder?.(input.checkpoint.timestamp);
+  let replacementMessages = buildCheckpointReplacement(input, validated.summary, {
+    reminder,
+    ...earlierFiles,
+    ...(subagents ? { subagents } : {}),
+  });
+  let measurement = await input.measurePair({
+    beforeMessages: input.history,
+    afterMessages: replacementMessages,
+  });
+  input.signal?.throwIfAborted();
+  assertValidMeasurement(measurement);
+  if (subagents &amp;&amp; !fitsFinalRequest(measurement, input.limits)) {
+    replacementMessages = buildCheckpointReplacement(input, validated.summary, {
+      reminder,
+      ...earlierFiles,
+    });
+    measurement = await input.measurePair({
+      beforeMessages: input.history,
+      afterMessages: replacementMessages,
+    });
+    input.signal?.throwIfAborted();
+    assertValidMeasurement(measurement);
+  }
+  if (!admitsFinalRequest(input, measurement)) {
+    throw new ContextCompactionError(
+      'POST_ADMISSION_FAILED',
+      'post_admission',
+      'Generated checkpoint does not fit the next Provider request.',
+      { diagnostics: postAdmissionDiagnostics(input, measurement) },
+    );
+  }
+  return {
+    method: 'llm_checkpoint',
+    replacementMessages,
+    summary: validated.summary,
+    schemaStatus: validated.schemaStatus,
+    generationAttempts: generated.attempts,
+    ...hmidRecoveryMetadata(generated.hmidOverflowRecovered),
+    ...tokenUsageMetadata(generated.tokenUsage),
+    measurement,
+  };
+}</code></pre>
+<p>从变量变化就能看出状态推进：<code>originalInput</code> 先变成已结算工具轮次的 <code>input</code>；模型生成 <code>generated</code>，再验证为 <code>validated</code>；<code>replacementMessages</code> 是候选新历史；<code>measurement</code> 同时保存前后占用。若附加 subagent 后超窗，会去掉这部分并重新测量；最终仍不合格就明确抛错，不会返回一个无法用于下一轮的“成功摘要”。</p>
 <figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-13-compaction.png" alt="原文图 13：适配 BEAM 子集上，异步压缩与按需检索在不同阈值下的主请求成本和平均分" width="1070" height="620" loading="lazy"></div><figcaption><b>原文图 13。怎么看：</b>横轴是相对默认压缩的主请求成本，纵轴是平均分和 95% CI。橙色 0.6–0.8 \(L_{max}\) 的点成本更低、分数约 .65–.66；蓝色默认点成本 1.00、分数 .47。它衡量的是 8 个会话、144 个问题的适配子集，不是公开 BEAM leaderboard。<span class="src">原报告 PDF p.19，图 13</span></figcaption></figure>
 <p>表 6 的默认单会话为 1.00× 主请求成本、.47 分；协调器同阈值 + retrieval 为 1.03×、.62；0.6 + retrieval 为 .74×、.65。相对同协调器的 1.03× 到 .74× 是约 −28%，相对默认是 −26%，两个比较基准不能混。关闭 retrieval 时，0.6 轨迹的分数回到 .47，说明收益依赖“压缩后还能找回来”，不是仅把文本删短。</p>
 <p>后台 compactor 不在上述主请求成本里。降低阈值使每会话压缩从 4.25 增至 7.9 次，但每段更短；报告合并 replay 与 compactor 后约 <b>.77×</b>。0.6 配置的 compactor 支出估计约占主请求的 11%–12%，idle memory extraction 仍未包括。</p>
@@ -412,6 +772,103 @@ return { summaries };</code></pre>
 <tr><td>同文件 96–198</td><td>跨 frame 的坐标先转到主 viewport，再检查出屏与遮挡；不满足条件的 pointer 点击被拒绝</td><td>“少请求”不能以盲点被覆盖按钮为代价</td></tr>
 <tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/browser-semantic-serializer.ts#L82-L160" target="_blank" rel="noopener"><code>browser-semantic-serializer.ts:82–160</code></a></td><td>默认最多 200 节点、12,000 bytes；按 actionable 子树优先排序，超过节点或字节预算就标 <code>truncated</code>；过深时平铺但保留 ref</td><td>限制每次写入 \(H_j\) 的大小；完整记录仍在 Browser Core 供后续定向查询</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/agent-tools/src/desktop/local-browser-program.ts#L173-L203" target="_blank" rel="noopener">local-browser-program.ts L173–203</a>：输入在进入 worker 前就被约束</p>
+<pre class="src-lines" data-start="173"><code class="lang-ts">/** Validates run_script input of a program Turn; the error text, or the parsed request. */
+export function readBrowserProgramInput(
+  input: unknown,
+): { readonly code: string; readonly timeoutMs: number } | { readonly error: string } {
+  const record =
+    input &amp;&amp; typeof input === 'object' &amp;&amp; !Array.isArray(input)
+      ? (input as Record&lt;string, unknown&gt;)
+      : {};
+  if (record.path !== undefined) {
+    return { error: 'Browser programs take the program as input.code; path is not available.' };
+  }
+  if (typeof record.code !== 'string' || record.code.trim() === '') {
+    return { error: 'run_script needs input.code: the program (an async function body).' };
+  }
+  const timeout = record.timeout;
+  if (
+    timeout !== undefined &amp;&amp;
+    (typeof timeout !== 'number' ||
+      !Number.isInteger(timeout) ||
+      timeout &lt; 1_000 ||
+      timeout &gt; BROWSER_PROGRAM_MAX_TIMEOUT_MS)
+  ) {
+    return {
+      error: `input.timeout must be an integer from 1000 to ${BROWSER_PROGRAM_MAX_TIMEOUT_MS} ms.`,
+    };
+  }
+  return {
+    code: record.code,
+    timeoutMs: typeof timeout === 'number' ? timeout : BROWSER_PROGRAM_DEFAULT_TIMEOUT_MS,
+  };
+}</code></pre>
+<p>函数的输入仍是不可信 <code>unknown</code>。它先把非对象归一成空记录，再拒绝旧 <code>path</code>、空程序与非法 timeout；输出只剩 <code>code</code> 和规范化后的 <code>timeoutMs</code>。默认值 120 秒、上限 600 秒是代码常量，而不是模型自己声明就能获得的时间。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/program/locator-resolver.ts#L39-L56" target="_blank" rel="noopener">locator-resolver.ts L39–56</a>：locator 最终变成当前页面上的一次求值</p>
+<pre class="src-lines" data-start="39"><code class="lang-ts">/** One request in the main frame or in one out-of-process frame's session. */
+export async function callProgramPage(
+  state: BrowserSessionState,
+  request: ProgramPageRequest,
+  options: { readonly selectMutation?: string; readonly sessionId?: string } = {},
+): Promise&lt;ProgramPageResponse&gt; {
+  return pageResponse(
+    await state.transport.send&lt;CdpEvaluation&gt;(
+      'Runtime.evaluate',
+      {
+        expression: programPageExpression(request, options.selectMutation),
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      options.sessionId,
+      commandOptions(state),
+    ),
+  );
+}</code></pre>
+<p><code>request</code> 是语义定位或读写计划，<code>programPageExpression</code> 将它转为页面当前 realm 里的表达式；<code>awaitPromise</code> 等待异步动作完成，<code>returnByValue</code> 只把值带回。旧 ref 则另走 snapshot element 解析，不能假定导航后的同一个 ref 仍指向旧节点。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/browser-semantic-serializer.ts#L87-L103" target="_blank" rel="noopener">browser-semantic-serializer.ts L87–103</a>：先预算，再优先保留可操作子树</p>
+<pre class="src-lines" data-start="87"><code class="lang-ts">  const maxNodes = Math.max(1, options.maxNodes ?? 200);
+  const maxBytes = Math.max(256, options.maxBytes ?? 12_000);
+  const counts = new Map&lt;string, { anyActionable: number; allowedActionable: number }&gt;();
+  tree.roots.forEach((root) =&gt; subtreeCounts(root, refs, allowedRefs, counts));
+  let retainedNodes = 0;
+  let retainedBytes = 0;
+  let truncated = tree.truncated;
+
+  const actionableFirst = (nodes: readonly SemanticNode[]): SemanticNode[] =&gt;
+    nodes
+      .map((node, index) =&gt; ({ node, index }))
+      .sort((left, right) =&gt; {
+        const leftAllowed = counts.get(left.node.id)?.allowedActionable ?? 0;
+        const rightAllowed = counts.get(right.node.id)?.allowedActionable ?? 0;
+        return rightAllowed - leftAllowed || left.index - right.index;
+      })
+      .map(({ node }) =&gt; node);</code></pre>
+<p>这里的“可操作性”来自节点统计与允许引用集合，不是让模型自行猜重要性。排序先比较可操作后代数量，再保留原 DOM 顺序作为平局依据，因此输出既紧凑又尽量稳定。</p>
+<p class="code-title">同文件 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/browser-core/src/browser-semantic-serializer.ts#L139-L160" target="_blank" rel="noopener">L139–160</a>：超过预算必须留下截断状态</p>
+<pre class="src-lines" data-start="139"><code class="lang-ts">    const estimatedBytes = Buffer.byteLength(JSON.stringify(base), 'utf8');
+    if (retainedNodes &gt;= maxNodes || retainedBytes + estimatedBytes &gt; maxBytes) {
+      truncated = true;
+      return null;
+    }
+    retainedNodes += 1;
+    retainedBytes += estimatedBytes;
+    const children = actionableFirst(node.children)
+      .map((child) =&gt; serialize(child, count.allowedActionable &gt; 0 || contextual, level + 1))
+      .filter((child): child is AgentSemanticNode =&gt; child !== null);
+    if (children.length === 0) return base;
+    // Deeper levels stay nested here; the last kept level flattens them all.
+    if (level !== SEMANTIC_TREE_MAX_LEVELS - 2) return { ...base, children };
+    const flat: AgentSemanticNode[] = [];
+    const flattened = flattenSubtree(children, flat);
+    return { ...base, children: flat, ...(flattened ? { flattened: true as const } : {}) };
+  };
+
+  const roots = actionableFirst(tree.roots)
+    .map((root) =&gt; serialize(root))
+    .filter((root): root is AgentSemanticNode =&gt; root !== null);
+  return { version: 1, roots, truncated };</code></pre>
+<p>第一段与这段是不连续的两个范围，中间是节点准入与输出字段构造。超限时不是只丢节点，还会设置 <code>truncated=true</code>；到深度边界时平铺后代但保留其 ref。最终返回带版本的 roots 和截断标记，供下一次定向查询使用。</p>
 <p><code>local-browser-compact-inspect.ts</code> 进一步把元素写成 <code>ref + role + name + 必要状态 + href</code>。保留 href 让模型可直接导航，避免为了点击一个链接又退回截图和坐标；被截断的页面会报告剩余数量，而不是假装已经穷尽。</p>
 <figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-16-compact-perception.png" alt="原文图 16：完整与紧凑浏览器元素输出对比，以及桌面点击后的语义差异" width="1060" height="550" loading="lazy"></div><figcaption><b>原文图 16。怎么看：</b>(a) 同一行从 7,035 字符缩到 925，保留可操作信息，但当前下拉选项要另查一次；(b) 点击后直接返回新增、删除、修改的元素，让下一步填表不必再读整窗。这是信息选择，不是“无损压缩”。<span class="src">原报告 PDF p.21，图 16</span></figcaption></figure>
 <p>Computer Use 没有网页 DOM 可用，因此 <code>computer_batch</code> 把 GUI 动作与等待放进一次请求，在首个失败处停下并保留进度；对已经读过的窗口，再比较前后 accessibility snapshots，给出 keyed semantic diff。<code>computer_zoom</code> 只裁目标区域，并维护缩放图坐标回原窗口坐标的映射。</p>
@@ -440,6 +897,24 @@ return { summaries };</code></pre>
 <div class="note-ask"><b>一个人同时盯五个 Agent，怎样变成只读一个协调会话？</b>需要的不只是“再叫一个模型总结”，而是独立任务历史、分派权限、队列、约束、报告和关闭状态都要持续保存。</div>
 <figure class="paper-fig"><div class="imgs one"><img src="minimax-code/fig/fig-12-coordinator.png" alt="原文图 12：用户、Bunny 协调器和隔离任务会话的消息流，以及协调器上下文与外部工作状态" width="1070" height="1000" loading="lazy"></div><figcaption><b>原文图 12。怎么看：</b>(a) 协调器发送 goal、done_when、用户原话，任务只回结构化报告；任务图、ledger、workspace context、完整对话保存在任一上下文窗口之外。(b) 一个 segment 内只追加 deltas 与 turns，软线后后台重建。(c) 隔离保证任务看不到协调者历史，但完整轨迹仍留原任务供审查。<span class="src">原报告 PDF p.18，图 12</span></figcaption></figure>
 <p>公开实现把图中 Bunny 的组合放在 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/application/session/bunny-composition.ts#L978-L1183" target="_blank" rel="noopener"><code>composeBunnyOwners</code></a>：它先绑定 root participant 和模型计划，再初始化 Bunny、workline 与 <code>AssignmentService</code>，接入消息来源、工作状态、报告、恢复与生命周期。<code>assignmentTools</code> 暴露给协调器的 create、send、stop、summarize 等入口只是薄适配；真实状态变更在下面的服务里。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/application/session/bunny-composition.ts#L404-L419" target="_blank" rel="noopener">bunny-composition.ts L404–419</a>：协调器工具只是服务的适配层</p>
+<pre class="src-lines" data-start="404"><code class="lang-ts">    createAssignment: async (input, signal) =&gt; {
+      signal?.throwIfAborted();
+      const accepted = await service.createFromTool({
+        ...input,
+        trigger: triggerOf(input.callerTurnId),
+      });
+      if (!accepted.reused) dispatched(input);
+      return accepted;
+    },
+    prepareAssignment: async (input, signal) =&gt; {
+      signal?.throwIfAborted();
+      const prepared = await service.prepareSend(input);
+      // The session adapter calls this once the message was admitted.
+      const admitted = () =&gt; called('send', input.reason);
+      return Object.assign(prepared, { admitted });
+    },</code></pre>
+<p><code>input</code> 是协调器工具参数，真正分派由 <code>service.createFromTool</code> 完成。重放请求返回 <code>reused=true</code> 时不重复触发 dispatched；send 还要等 session adapter 确认消息已 admitted，才调用 <code>admitted</code> 回调。这两个条件把“工具被调用”和“状态真的生效”区分开。</p>
 <h4>① 一次 <code>assignment_create</code> 怎样变成一个隔离 session</h4>
 <div class="table-wrap" tabindex="0" role="region" aria-label="Bunny 分派源码"><table><caption>真实调用链，而不是从“Coordinator”框猜实现</caption><thead><tr><th scope="col">顺序与源码</th><th scope="col">逐段精读</th></tr></thead><tbody>
 <tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/application/session/bunny-composition.ts#L358-L421" target="_blank" rel="noopener">composition 358–421</a></td><td><code>createAssignment</code> 先检查取消，再调用 <code>service.createFromTool</code>；<code>dispatched</code> 只在真正新建而非 request-id 重放时触发。</td></tr>
@@ -448,11 +923,176 @@ return { summaries };</code></pre>
 <tr><td>同文件 978–1007、1150–1177</td><td><code>recordSession</code> 设置 <code>parentSessionId: null</code>，工作目录、agent、模型与 purpose 独立记录；<code>makeAssignment</code> 固定 <code>depth: 1</code>，<code>requireAssigner</code> 拒绝任务继续分派任务</td><td>源码直接支持“任务不继承协调者完整历史”和“深度一上限”；子 Agent 仍是任务内部的另一层能力。</td></tr>
 <tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/coordinator-text/task-session.ts#L23-L120" target="_blank" rel="noopener"><code>task-session.ts:23–120</code></a></td><td>首消息包含任务内容、完成标准和用户原话；若 brief 已完整引用就不重复。每次请求的 execution reminder 重新附验收标准与全局约束，但不写入历史，放在缓存前缀之后。</td><td>压缩不能悄悄删掉完成条件；工作树、交付物、登录与高风险操作的提示也在这里明确。</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment.service.ts#L864-L903" target="_blank" rel="noopener">assignment.service.ts L864–903</a>：先做可拒绝的检查，再进入有副作用的创建</p>
+<pre class="src-lines" data-start="864"><code class="lang-ts">  private async createSession(input: AssignmentCreateInput, target?: ReviewTarget) {
+    // Checked before any session or workspace side effect.
+    const caller = await this.requireAssigner(input.callerSessionId);
+    if (input.computerUse)
+      await checkComputerUseGrant(
+        this.options.computerUseGrants,
+        input.computerUse,
+        input.title,
+        await this.options.agents.taskAgent(input.agent),
+      );
+    await requireReadableAttachments(input.attachments, input.callerTurnId, (turnId) =&gt;
+      this.options.facts.messages(input.callerSessionId, turnId),
+    );
+    const existing = await this.replay(input);
+    if (existing) return existing;
+    const original = await this.takeoverOriginal(input.takesOver);
+    const sessionId = `mvs_${randomUUID().replaceAll('-', '')}`;
+    const spaceId = await this.routeSpace(this.successorSpace(input.space, original));
+    const model = await checkedAssignmentModel(this.options, input, caller);
+    // A dispatched review that the gate would refuse is refused here, with the other checks:
+    // by this point a `takes_over` dispatch has not stopped anything yet, so a checked task
+    // with no finished round fails the create instead of leaving the user with a failed
+    // dispatch and a task that is no longer running.
+    // Read once: the gate link and the first message's contract must agree across the awaits.
+    const verdictGate = this.verdictWiring.verdictGateOn();
+    const verdictLink = await this.verdictLinkOf(input, caller, verdictGate);
+    const attachments = await taskAttachmentPaths(input.attachments, input.callerTurnId, (turnId) =&gt;
+      this.options.facts.messages(input.callerSessionId, turnId),
+    );
+    // Every check that can refuse the create has run: only now touch the disk.
+    const location = await this.executionLocation(input, spaceId, sessionId);
+    await this.stopTakenOver(original, location.claim);
+    const queued = await this.queue.isFull();
+    const instruction = taskInstruction(input, target, verdictGate);
+    const assignment = this.createdAssignment(caller, input, queued, {
+      attachments,
+      instruction,
+      takenOver: original?.assignment,
+    });
+    const created = await this.recordSession(input, sessionId, location, model);</code></pre>
+<p>这段把权限、附件、重放、接管、space、模型和审查 gate 都解析为明确对象，再创建 session。<code>verdictGate</code> 只读一次，避免异步等待期间配置变化导致首消息与审查链接不一致。它是创建流程的入口，实际记录结构见下一段。</p>
+<p class="code-title">同文件 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment.service.ts#L985-L1007" target="_blank" rel="noopener">L985–1007</a>：隔离来自记录结构，而不是一句“不要看历史”</p>
+<pre class="src-lines" data-start="985"><code class="lang-ts">    const { project, workspaceDir, runLocation } = location;
+    try {
+      return await this.options.records.createSession({
+        sessionId,
+        agentName: await this.options.agents.taskAgent(input.agent),
+        workspaceDir,
+        // The space directory is allocated here, not by the caller: keep its identity.
+        isDefaultWorkspace: !project,
+        preserveDefaultWorkspaceIdentity: true,
+        // The task may run in a directory inside the Project: record the Project itself so
+        // that directory is never registered as a Project of its own.
+        ...(project ? { projectWorkspaceDir: project.projectDir } : {}),
+        ...(runLocation ? { runLocation, appMode: 'coding' as const } : {}),
+        title: input.title,
+        sessionKind: 'conversation',
+        parentSessionId: null,
+        // The task graph owns the assigner link; a Session-only reader (the TUI's
+        // delegation view) has no other way back to the coordinator that owns this
+        // task, so the dispatch records it on the Session record too.
+        purpose: createBunnyAssignmentPurpose(input.callerSessionId),
+        visibility: project ? 'visible' : 'hidden',
+        ...(model ? { model } : {}),
+      });</code></pre>
+<p><code>parentSessionId: null</code> 直接表明这里不是继承协调者的子历史；协调关系由任务图的 <code>purpose</code> 记录。工作目录、项目归属、模型和可见性同时写入，任务因此有独立上下文，却不会丢失“是谁派它来的”。</p>
+<p class="code-title">同文件 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment.service.ts#L912-L938" target="_blank" rel="noopener">L912–938</a>：任务与 space 一起提交，失败要清理新会话</p>
+<pre class="src-lines" data-start="912"><code class="lang-ts">      const queuePosition = queued ? await this.queue.position() : undefined;
+      const link = spaceLinkOf(input, spaceId, Boolean(location.project), queuePosition);
+      // Task and space link commit together: no task is ever left without its space.
+      await this.options.tasks.openInSpace(session.sessionId, assignment, spaceId, link);
+      // A dispatched review gates the task it checks, before anything can conclude it. Every
+      // check that could refuse it ran above, before the disk was touched.
+      if (verdictLink)
+        await this.verdictWiring.linkVerdictReview(
+          verdictLink.reviewOf,
+          session.sessionId,
+          verdictLink.reportKey,
+        );
+      // The original closes before its successor starts, so the two never run at once.
+      await this.closeTakenOver(original, session.sessionId);
+      // A queued task starts from `pendingStart`, which keeps these files for it.
+      if (!queued) await this.queue.submit(session, instruction, caller, attachments);
+    } catch (error) {
+      // An unadmitted fresh conversation must not become a successful request-id replay.
+      try {
+        await this.options.conversation.lifecycle.deleteSession(session.sessionId);
+      } finally {
+        await releaseExecutionLocation(location.claim, this.options.logger);
+      }
+      throw error;
+    }
+    this.mark(session.sessionId);
+    return acceptedWith(await this.accepted(session, assignment, false), locationHint, attachments);</code></pre>
+<p>到这里才把任务关系写入 space、链接审查 gate、关闭被接管任务，并按队列状态决定是否启动。异常分支删除尚未被接纳的新会话、释放工作位置，再抛出错误；不是只返回一张失败卡片。这样就接上了下面的队列和报告路径。</p>
 <h4>② 二十个槽位与“等待用户不占槽”怎样实现</h4>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment-queue.ts#L15-L189" target="_blank" rel="noopener"><code>AssignmentQueue</code></a> 的 <code>occupied</code> 遍历该用户跨 space 的所有任务：已关闭和 pendingStart 不占；admitted 但尚未可见开始的任务暂时占；等待用户、失败、停止、完成待审不占。<code>startPending</code> 按 queuedAt 排序后 FIFO 补位。报告中的上限是 20，不能误读为每个项目各 20。</p>
 <p>这个类注释写明自己“Not synchronized”；真正的串行保证来自唯一 <code>AssignmentService</code> 的 <code>serialize()</code>：新操作先等前一个 Promise，再在 finally 释放自己的 gate。读占位数、写 pendingStart、真正 start 因而落在同一把逻辑锁内，避免两个空位检查同时通过后超额启动。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/assignment-queue.ts#L130-L172" target="_blank" rel="noopener">assignment-queue.ts L130–172</a>：占用判断与 FIFO 启动</p>
+<pre class="src-lines" data-start="130"><code class="lang-ts">  private async occupied(): Promise&lt;number&gt; {
+    let count = 0;
+    for (const { sessionId, assignment } of await this.options.tasks.list({ archived: false })) {
+      if (assignment.completion || assignment.pendingStart) continue;
+      if (await this.holdsSlot(sessionId)) count++;
+    }
+    return count;
+  }
+
+  private async holdsSlot(sessionId: string): Promise&lt;boolean&gt; {
+    const admitted = this.admitted.has(sessionId);
+    if (!admitted &amp;&amp; this.terminal.has(sessionId)) return false;
+    const session = await this.options.sessions.get(sessionId);
+    if (!session || session.archived) return false;
+    const { state } = await this.options.facts.status(session);
+    return admitted
+      ? !WAITING_ASSIGNMENT_STATES.has(state)
+      : EXECUTING_ASSIGNMENT_STATES.has(state);
+  }
+
+  private async startQueued(id: string): Promise&lt;void&gt; {
+    const current = await this.options.sessions.get(id);
+    const assignment = current &amp;&amp; (await this.options.tasks.get(id));
+    if (!current || current.archived || !assignment?.pendingStart || assignment.completion) return;
+    if (await this.isFull()) return;
+    const spaceId = this.options.worklines.sessionSpace(id);
+    const caller = await this.deps.require(
+      assignment.assignerWasRoot
+        ? await this.options.agents.currentRoot(assignment.assignerAgentName)
+        : assignment.assignerSessionId,
+    );
+    // The files were worked out at dispatch; one removed while the task waited is named in the
+    // first message rather than silently dropped.
+    const { content, attachments = [] } = assignment.pendingStart;
+    const missing = await unreadableDispatchAttachments(attachments);
+    await this.submit(
+      current,
+      content + missingTaskAttachments(missing),
+      caller,
+      attachments.filter((path) =&gt; !missing.includes(path)),
+    );
+    await this.options.tasks.clearPendingStart(id, spaceId ? { spaceId } : {});
+    this.deps.mark(id);</code></pre>
+<p><code>occupied</code> 统计跨 space 的实际执行工作，<code>holdsSlot</code> 再区分 admitted、terminal 与等待状态。启动 queued task 前会再次检查 <code>isFull()</code>，恢复当时的调用者，并重新验证附件；已经不可读的文件会写进首消息，而不是静默消失。提交成功后才清 <code>pendingStart</code>，让持久状态与真实启动一致。</p>
 <h4>③ 约束 ledger 怎样只把必要的部分送到任务</h4>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/working-state/render.ts#L20-L215" target="_blank" rel="noopener"><code>working-state/render.ts</code></a> 先保留 active 条目，关闭条目只在七天内显示；裁剪顺序是 closed → open questions → context gaps → corrections/constraints，层内最旧先裁。<code>renderGlobalConstraintExcerpt</code> 只发送 <b>active + global + constraint</b>，按最新优先装进 500 token 上限；correction、开放问题和 space 私有项留在 Bunny。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/working-state/render.ts#L195-L216" target="_blank" rel="noopener">working-state/render.ts L195–216</a>：哪些约束可以下发给任务</p>
+<pre class="src-lines" data-start="195"><code class="lang-ts">export function renderGlobalConstraintExcerpt(
+  entries: readonly WorkingStateEntry[],
+  maxTokens = GLOBAL_CONSTRAINT_EXCERPT_TOKENS,
+): string[] {
+  const title = GLOBAL_CONSTRAINTS_TITLE;
+  const lines: string[] = [];
+  let tokens = estimateWorkingStateTokens(title);
+  const candidates = entries
+    .filter(
+      (entry) =&gt;
+        entry.status === 'active' &amp;&amp; entry.scope === 'global' &amp;&amp; entry.kind === 'constraint',
+    )
+    .sort((left, right) =&gt; byAge(right, left));
+  for (const entry of candidates) {
+    const line = globalConstraintLine(entry);
+    const cost = estimateWorkingStateTokens(`\n${line}`);
+    if (tokens + cost &gt; maxTokens) continue;
+    tokens += cost;
+    lines.push(line);
+  }
+  return lines.length ? [title, ...lines] : [];
+}</code></pre>
+<p>过滤条件逐项就是上文的三重约束：仍 active、作用于 global、类型为 constraint。排序取最新优先，预算先计标题，再逐行估计 CJK-aware token；超预算的条目跳过而非截成半句。返回的字符串数组随后进入 execution reminder，而不是直接成为永久历史。</p>
 <p><code>renderWorkingStateDelta</code> 用状态、类型、范围、正文、替代链接、到期时间等生成 delivery key，与 baseline 比较后只发变化。Bunny 自己刚写的记录不再次作为“新闻”打扰自己；compaction 清 baseline 后重新发完整块。这样减少的是 \(\gamma\) 中的切换和 \(n_{int}\)，而不是靠一轮摘要假定人永远记得约束。</p>
 <div class="note-warn"><b>提示规则不等于权限实现。</b>任务 prompt 要求登录由本人完成、提交与对外发布先问用户，这些是直接可见的产品约束；真正的文件、浏览器和工具权限仍由 host gate 执行。也不能把“独立 session”理解成自动独立 Git worktree：任务可选择项目目录，只有请求且项目满足条件时才创建 worktree。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=22" target="_blank" rel="noopener">英文原文 §4.1 ↗</a></p>
@@ -468,9 +1108,107 @@ return { summaries };</code></pre>
 <tr><td>225–340</td><td>启动时重新扫未报告轮次与 verdict；中断轮次标为 failed 而不静默重跑；后台每 5 分钟 backstop，最多每报告 6 次</td><td>消除人重启后逐个检查“到底做完没有”的负担</td></tr>
 <tr><td>946–1045</td><td>交付前再检查是否被更新 turn 取代；成功后以 report key、turn id 写 delivery watermark；每个确认独立失败不拖住同批其他报告</td><td>避免过期报告覆盖新进度，支持恢复后恰好补发而非反复提醒</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/report.service.ts#L848-L863" target="_blank" rel="noopener">report.service.ts L848–863</a>：先合批与限频，再考虑发送</p>
+<pre class="src-lines" data-start="848"><code class="lang-ts">  private schedule(target: string, batch: Batch): void {
+    if (this.closed || batch.timer || batch.delivering) return;
+    const now = this.options.nowMs();
+    while (batch.deliveries.length &amp;&amp; (batch.deliveries[0] ?? 0) &lt;= now - 60_000)
+      batch.deliveries.shift();
+    const nextAvailable = (batch.deliveries[0] ?? now) + 60_000 - now;
+    const delay = Math.max(
+      batch.deliveries.length &gt;= 3 ? Math.max(2000, nextAvailable) : 2000,
+      (batch.notBeforeMs ?? now) - now,
+    );
+    batch.timer = setTimeout(() =&gt; {
+      batch.timer = undefined;
+      this.track(() =&gt; this.flush(target, batch));
+    }, delay);
+    batch.timer.unref?.();
+  }</code></pre>
+<p><code>closed</code>、已有 timer 或正在交付时都先返回，避免重复调度。60 秒窗口清掉旧 delivery；达到窗口内阈值后，延时会等到可用时间。<code>flush</code> 仍经统一 <code>track</code> 串行队列，所以计时器回调不会突然与另一个报告写操作交错。</p>
+<p class="code-title">同文件 <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/orchestration/report.service.ts#L889-L913" target="_blank" rel="noopener">L889–913</a>：忙碌协调器不被打断，成功后才确认</p>
+<pre class="src-lines" data-start="889"><code class="lang-ts">  private async flush(target: string, batch: Batch): Promise&lt;void&gt; {
+    if (!batch.pending.size || this.closed) return;
+    const targetSession = await this.options.sessions.get(target);
+    if (!targetSession) return;
+    if (await this.redirect(target, batch, targetSession)) return;
+    // A busy assigner is never interrupted: its reports wait for that Turn to end and
+    // go out on its terminal event or settlement (3.3).
+    if (targetSession.status === 'started') return;
+    const items = sameOrigin(await this.currentReports(batch));
+    if (!items.length) return;
+    batch.delivering = true;
+    let held = false;
+    try {
+      // The reports are a Turn of their own, never sent through the visible Session queue.
+      // An assigner that cannot take them now keeps them here until its next terminal event.
+      const delivery = await this.deliver(target, items);
+      held = delivery.kind === 'held';
+      if (delivery.kind !== 'delivered') return;
+      const { turnId } = delivery;
+      batch.deliveries.push(this.options.nowMs());
+      await this.acknowledgeAll(batch, items, target, turnId);
+    } finally {
+      this.finishDelivery(target, batch, held);
+    }
+  }</code></pre>
+<p>这两段不是连续源码：中间的 <code>redirect</code> 负责把 root 更新后的报告转到当前目标。这里真正保证“不插队”的是 <code>targetSession.status === 'started'</code> 时保留 pending；只有 delivery 成功才记录本轮 turn 并逐条 acknowledge，finally 再释放 delivering 状态，为下一次合法发送做准备。</p>
 <p>文本体积也有两层裁剪。<a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/text-review/report-reply.ts#L203-L259" target="_blank" rel="noopener"><code>report-reply.ts</code></a> 的 <code>finalReply</code> 在不超过 4k token 时全给独立审查；超过时用二分搜索取不超过 800 token 的头和尾、标注省略量并附全文读取位置。日常报告则进一步只保留开头结论与预览提示。二分判断后还避开 surrogate pair 切断，说明 token 限制和 Unicode 正确性同时处理。</p>
 <p><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/review-checks/review-plan.ts#L31-L66" target="_blank" rel="noopener"><code>buildReviewPlan</code></a> 从本轮交付文件计算轻/标准/重档位，先做机器可判定检查，再把没有检查或无法执行的标准留给模型逐项判断。这个实现<b>默认只提供提示，不自行拒绝结论</b>；更强的 <code>bunny.verdictGate</code> 需要显式配置。不能把“有审查提示”写成“每个交付都已机器证明正确”。</p>
 <p>关闭路径也要细读：<code>AssignmentService.summarize</code> 先整批校验再写入，仍有后台工作的任务拒绝关闭；普通报告审查成功可走自动完成，而可选 verdict gate 会要求独立审查已被协调器读取。报告文字概括为“协调器拥有关闭权威”，公开代码则显示其中有多条明确状态路径，不能简化成所有任务都必须调用同一个工具。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/text-review/report-reply.ts#L210-L241" target="_blank" rel="noopener">report-reply.ts L210–241</a>：日常报告与独立审查使用不同阅读预算</p>
+<pre class="src-lines" data-start="210"><code class="lang-ts">export function reportReply(
+  text: string,
+  sessionId: string,
+  maxTokens: number = REPORT_REPLY_TOKENS,
+): string[] {
+  const estimator = createDefaultTokenEstimator();
+  const tokens = estimator.estimateTextTokens(text);
+  if (tokens &lt;= maxTokens) return [text];
+  const opening = text.trim().split(/\n[ \t]*\n/u, 1)[0] ?? '';
+  return [
+    fitTokens(opening, REPORT_REPLY_TOKENS, 'head'),
+    replyPreviewNote(tokens, sessionId, 'opening'),
+  ];
+}
+
+/**
+ * The final reply as a review task sees it: whole up to 4k tokens, else a
+ * head and tail preview that says where the full text is and how to read it.
+ */
+export function finalReply(text: string, sessionId: string): string[] {
+  const estimator = createDefaultTokenEstimator();
+  const tokens = estimator.estimateTextTokens(text);
+  if (tokens &lt;= FULL_REPLY_TOKENS) return [text];
+  const head = fitTokens(text, PREVIEW_EDGE_TOKENS, 'head');
+  const tail = fitTokens(text.slice(head.length), PREVIEW_EDGE_TOKENS, 'tail');
+  return [
+    head,
+    replyOmissionLine(tokens - estimator.estimateTextTokens(head + tail)),
+    tail,
+    replyPreviewNote(tokens, sessionId),
+  ];
+}</code></pre>
+<p><code>reportReply</code> 对日常阅读只保留开头与全文指针；<code>finalReply</code> 为审查保留不超过 4k 的完整文本，超长则头尾各不超过 800 token，并计算中间省略量。两者都返回字符串片段数组，供上层转义与渲染，不改变原始任务历史。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/assignment/review-checks/review-plan.ts#L50-L65" target="_blank" rel="noopener">review-plan.ts L50–65</a>：机器检查与人工判断的输入边界</p>
+<pre class="src-lines" data-start="50"><code class="lang-ts">  const checks = await runDoneChecks(input.criteria, delivered, read);
+  const judgment = [
+    ...input.criteria
+      .map(parseCriterion)
+      .filter((item) =&gt; !item.check)
+      .map((item) =&gt; item.text),
+    // A check that could not run leaves its criterion to be judged by reading.
+    ...checks.filter((check) =&gt; check.unchecked).map((check) =&gt; check.criterion),
+  ];
+  return {
+    tier: reviewTier({ fileCount: files.length, totalBytes, judgmentCriteria: judgment.length }),
+    files,
+    totalBytes,
+    checks,
+    judgment,
+  };
+}</code></pre>
+<p>没有机器检查的验收标准进入 <code>judgment</code>；有检查但无法执行的也进入，而不是默认通过。<code>reviewTier</code> 用交付文件数、总字节和待判断标准数决定审查范围。它生成提示与计划，是否允许关闭由后续 gate 决定。</p>
 <div class="note-warn"><b>这些源码机制证明了可控状态流，不证明人实际省了时间。</b>后者需要式 (14) 的边界文本转换或真人研究。还应注意“等待用户释放槽位”可能积累决策积压；异步系统只是把等待搬到另一处，并未消除它。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=22" target="_blank" rel="noopener">英文原文 §4.1 ↗</a> · <a href="#n-21">注意力分钟怎样计算见下一节</a></p>
 </section>
@@ -576,6 +1314,84 @@ r^*_{deferred}\approx\frac{.2\times12}{1000}=.0024\approx1/417.$$</div>
 <tr><td><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/miniapp/supervisor/supervisor.ts#L58-L145" target="_blank" rel="noopener"><code>miniapp/supervisor.ts:58–145</code></a></td><td>分别保存 active、retiring、disabled、cold、quarantined 和显式停止状态；启动时从 state store 恢复。新 prepare 会取消被取代的旧 prepare 并等待其 rollback，避免两个版本同时接管。</td></tr>
 <tr><td>同文件 147–296</td><td>候选在准备前后都重新验证；可复用 runtime 与强制启动分开；commit 前保存 publication memory 和持久化补偿，commit 后可 rollback，finalize 后再清理已经 drain 的旧 generation。</td><td>“直接编辑同一项目”由可靠的进程代际切换托底，而不是覆盖正在使用的实例。</td></tr>
 </tbody></table></div>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/plugin-system/publication.ts#L214-L238" target="_blank" rel="noopener">plugin-system/publication.ts L214–238</a>：发布不是覆盖目录，而是一组可回滚操作</p>
+<pre class="src-lines" data-start="214"><code class="lang-ts">export async function commitPreparedPluginPublication(
+  prepared: PreparedPluginPublication,
+): Promise&lt;void&gt; {
+  await prepared.commit?.();
+  await prepared.participant?.commit();
+}
+
+export async function rollbackPreparedPluginPublication(
+  prepared: PreparedPluginPublication,
+): Promise&lt;void&gt; {
+  await runAllFinally([() =&gt; prepared.participant?.rollback(), () =&gt; prepared.rollback?.()]);
+}
+
+export function preparedPluginPublicationFinalizer(
+  prepared: PreparedPluginPublication,
+): (() =&gt; Promise&lt;void&gt;) | undefined {
+  if (!prepared.finalize &amp;&amp; !prepared.participant) return undefined;
+  return () =&gt; runAllFinally([() =&gt; prepared.finalize?.(), () =&gt; prepared.participant?.finalize()]);
+}
+
+export function assertPluginPublicationFence(actual: string, expected: string): void {
+  if (actual !== expected) {
+    throw new PluginSystemError('SCOPE_CHANGED', 'Plugin publication identity changed');
+  }
+}</code></pre>
+<p>提交先执行普通插件 commit，再执行 Mini App participant commit；回滚则把两者的清理都交给 <code>runAllFinally</code>。只有存在 finalize 或 participant 时才创建最终清理器。<code>assertPluginPublicationFence</code> 用发布作用域身份防止过期操作落到新目标上。</p>
+<p class="code-title">源码直读 · <a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/packages/local-runtime-v2/src/service/miniapp/supervisor/supervisor.ts#L147-L195" target="_blank" rel="noopener">miniapp/supervisor.ts L147–195</a>：候选验证、资源所有权与失败清理</p>
+<pre class="src-lines" data-start="147"><code class="lang-ts">  private async prepareOwned(
+    candidate: MiniAppCandidate,
+    options: MiniAppPreparationOptions,
+    preparation: Preparation,
+  ): Promise&lt;PreparedMiniAppTransition&gt; {
+    const miniAppGeneration = this.makeMiniAppGeneration();
+    let reusable: ReusableRuntime | undefined;
+    let runtime: MiniAppNodeRuntime | undefined;
+    let ownsRuntime = false;
+    let crossedPonr = options.forceStart === true &amp;&amp; this.explicitlyStopped.has(candidate.pluginId);
+    try {
+      this.assertCurrentPreparation(candidate.pluginId, preparation);
+      if (this.quarantined.has(candidate.pluginId)) {
+        throw new MiniAppError('QUARANTINED', 'Mini App cleanup ownership is unproven');
+      }
+      await this.verifyCandidate(candidate, 'Mini App candidate changed during prepare');
+      this.assertCurrentPreparation(candidate.pluginId, preparation);
+      reusable = options.forceStart === true ? undefined : this.findReusableRuntime(candidate);
+      runtime = await this.prepareCandidateRuntime(candidate, preparation, {
+        miniAppGeneration,
+        reusable,
+        forceStart: options.forceStart === true,
+        deadlineMs: this.resolveDrainDeadline(options.deadlineMs),
+        onPonr: () =&gt; {
+          crossedPonr = true;
+        },
+      });
+      ownsRuntime = Boolean(runtime &amp;&amp; !reusable);
+      this.assertCurrentPreparation(candidate.pluginId, preparation);
+      await this.verifyCandidate(candidate, 'Mini App candidate changed during readiness');
+      this.assertCurrentPreparation(candidate.pluginId, preparation);
+    } catch (error) {
+      this.clearPreparation(candidate.pluginId, preparation);
+      const reason = preparation.controller.signal.reason;
+      const cleanupFailed = this.quarantineCleanupFailure(candidate.pluginId, error);
+      const primary = cleanupFailed || !(reason instanceof Error) ? error : reason;
+      const failure = await cleanup.selectFailureAfterCleanup(primary, () =&gt;
+        this.cleanupOrQuarantine(candidate.pluginId, ownsRuntime ? runtime : undefined),
+      );
+      if (crossedPonr &amp;&amp; !errors.isMiniAppExpectedCancellation(errors.miniAppErrorCode(failure))) {
+        this.recordFailure(candidate.pluginId, errors.miniAppErrorCode(failure));
+      }
+      throw failure;
+    }
+    const target = publishedView(candidate, miniAppGeneration, runtime);
+    let state: 'prepared' | 'committed' | 'rolled-back' = 'prepared';
+    const commitOwner: { promise?: Promise&lt;MiniAppPublishedView&gt; } = {};
+    let retiredGeneration: Generation | undefined;
+    let committedGeneration: Generation | undefined;</code></pre>
+<p>这段先把 generation、runtime 与资源所有权建起来，再多次确认 candidate 和 preparation 仍是当前版本。失败时只清理由本操作拥有的 runtime；无法证明清理所有权时进入 quarantine，避免误删别人的进程。成功路径先返回 <code>prepared</code> 状态和提交 Promise 容器，真正的 commit、rollback、finalize 在后续代码中接管。</p>
 <p>报告中的 MiniMax Code Stack 把工程习惯整理成 <code>SKILL.md</code>、检查清单与工作流，包括 19-skill 日常工程栈与 MR review 栈。它们降低 \(B_c\)、共享 \(M_c^{upkeep}\)，但未给出实测 \(\Lambda_c\)。MiniMax Video 的共享时间线把人的局部编辑从“写一段自然语言让 Agent 再做一次”变成直接操作，再让 Agent 把样式传播到其余五个标题；这是一则架构案例，不是计时实验。</p>
 <div class="note-warn"><b>公开实现边界：</b>本页核验的是固定 commit 的宿主、插件发布和 Mini App 进程协调代码，不把报告案例当成已读完 MiniMax Video 的全部应用源码。安装/调用日志无法给出反事实 \(\Delta\)，所以“共享项目状态更合理”与“实测提升多少”仍是两种结论。</div>
 <p class="note-links"><a href="https://github.com/MiniMax-AI/minimax-code/blob/8928e540d8533886f13cb78687616591cc50fe4c/docs/MiniMax_Code_Technical_Report.pdf#page=30" target="_blank" rel="noopener">英文原文 §5 ↗</a> · <a href="https://github.com/MiniMax-AI/mcode-stack" target="_blank" rel="noopener">MiniMax Code Stack 官方仓库 ↗</a></p>
@@ -758,5 +1574,23 @@ RtPS(h)=\frac{\sum_ir_i(h)}{\sum_i z_i(h)}.
 </main>
 </div>
 <footer class="site-footer">Research Atlas · 论文精读</footer>
+<script>
+for (const block of document.querySelectorAll('pre.src-lines[data-start]')) {
+  const code = block.querySelector('code');
+  const first = Number(block.dataset.start);
+  if (!code || !Number.isSafeInteger(first) || block.dataset.numbered) continue;
+  const lines = (code.textContent || '').replace(/\n$/, '').split('\n');
+  const fragment = document.createDocumentFragment();
+  lines.forEach((line, index) => {
+    const number = document.createElement('span');
+    number.className = 'ln';
+    number.setAttribute('aria-hidden', 'true');
+    number.textContent = String(first + index);
+    fragment.append(number, document.createTextNode(`  ${line}\n`));
+  });
+  code.replaceChildren(fragment);
+  block.dataset.numbered = 'true';
+}
+</script>
 </body>
 </html>

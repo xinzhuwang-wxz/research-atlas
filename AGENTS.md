@@ -49,8 +49,9 @@ No full translation**: the vLLM page keeps the translation it already has, but n
 2. **Read the whole paper** (arXiv HTML `https://arxiv.org/html/<id>`, else the PDF; official code / project page for
    details). Verify every number you will use. When official code carries the core method or source-level reading is
    requested, also follow `.agents/skills/research-atlas-skill/references/source-reading.md`: pin the commit and release
-   config, recover the real call graph, explain core modules line by line or statement block by statement block, trace
-   one example through shapes and state, and separate public forward implementations from unpublished training loops.
+   config, recover the real call graph, embed the core excerpts with their original line numbers beside the explanation,
+   explain core modules line by line or statement block by statement block, trace one example through shapes and state,
+   and separate public forward implementations from unpublished training loops.
 3. **Copy `templates/reading-page.html`** to `papers/<slug>.html`; set `<title>`, description, `data-track`,
    `data-node`; fill the header (a Chinese title that reads naturally + the English title, authors with affiliation
    superscripts exactly as printed, pills). `[data-stats]` fills citations / first version / venue automatically.
