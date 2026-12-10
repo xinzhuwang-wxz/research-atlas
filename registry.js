@@ -705,6 +705,18 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "world-evaluation",
+      "title": "世界模型评测：任务、能力与执行协议",
+      "short": "世界模型评测",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "把理解、生成、交互与行动放进统一评测框架，并核查协议匹配、能力映射、覆盖感知排名、执行证据和盲测边界。",
+      "reading_order": ["worldaa"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6133,6 +6145,30 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/atlas-worldlabs.html",
       "tldr": "Atlas 用逐帧自回归扩散统一重建与生成，以 RICE、RoPE 和尺度锚表达相机、时间与场景尺度，并通过 2D 视图预训练迁移到深度和 3D Gaussian。其证据覆盖稀疏到密集 NVS、动态时空和长程 rollout，但实时交互、位姿估计与长时漂移仍是边界。",
       "tags": ["视角合成", "三维重建", "RICE", "自回归扩散", "附录推导"]
+    },
+    {
+      "id": "worldaa",
+      "track": "world-evaluation",
+      "also": ["interactive-world"],
+      "kind": "paper",
+      "lane": "",
+      "title": "WorldAA",
+      "full_title": "WorldAA: A Unified Framework for World Model Evaluation and Capability Analysis",
+      "authors": ["Junshu Pan", "Zhixiang Zhou", "Xingyu Hu", "Wenhan Wang", "Kejia Bian", "Xiaoyang Yuan", "Ji Zhao", "Yuanshi Wang", "Zongkai Liu", "Ningxin Hu", "Tiancheng Yu", "Tiancheng Han", "Jiayin Chen", "Kaipeng Zhang", "Bin Fu", "Tianxing Chen", "Yu Qiao", "Qiaosheng Zhang", "Wenqi Shao"],
+      "org": "MassLab@SII / Shanghai Innovation Institute / The University of Hong Kong",
+      "date": "2026-12",
+      "venue": "技术报告（arXiv 预印本）",
+      "arxiv": "2612.13258",
+      "links": [
+        { "label": "arXiv v1", "url": "https://arxiv.org/abs/2612.13258v1" },
+        { "label": "WorldAA 官网与榜单", "url": "https://worldaa.sii.sh.cn/" },
+        { "label": "WorldAAKit（固定 commit）", "url": "https://github.com/MassLab-SII/WorldAAKit/tree/784aed1d35f185373bd6be779ec07e009276e96f" },
+        { "label": "WorldAA Arena", "url": "https://worldaa.sii.sh.cn/explore?view=arena" }
+      ],
+      "page": "papers/worldaa.html",
+      "reading": "papers/worldaa.html",
+      "tldr": "WorldAA 用 T1–T4 任务与 C1–C8 能力组织 20 个模型、24 个基准，WorldAAKit 以协议匹配、隔离执行和可追踪证据连接异构模型。三种 Index 揭示专长与覆盖的权衡；本页推导指标、长程保持率与 Spearman 相关，并沿固定 commit 精读真实执行链。",
+      "tags": ["世界模型评测", "WorldAAKit", "协议匹配", "WorldAA Index", "机器人", "源码精读"]
     }
   ],
   "edges": [
