@@ -717,6 +717,18 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "physical-intelligence",
+      "title": "Physical Intelligence：π 家族与通用机器人政策",
+      "short": "π 家族",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "沿着动作表示、分层推理、异构数据、经验学习、记忆与实时执行，联合理解 π0、FAST、π0.5、π*0.6、π0.7、π1 及关键配套论文。",
+      "reading_order": ["pi-family"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6169,6 +6181,32 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/worldaa.html",
       "tldr": "WorldAA 用 T1–T4 任务与 C1–C8 能力组织 20 个模型、24 个基准，WorldAAKit 以协议匹配、隔离执行和可追踪证据连接异构模型。三种 Index 揭示专长与覆盖的权衡；本页推导指标、长程保持率与 Spearman 相关，并沿固定 commit 精读真实执行链。",
       "tags": ["世界模型评测", "WorldAAKit", "协议匹配", "WorldAA Index", "机器人", "源码精读"]
+    },
+    {
+      "id": "pi-family",
+      "track": "physical-intelligence",
+      "also": ["interactive-world"],
+      "kind": "paper",
+      "lane": "",
+      "title": "π 家族联合精读",
+      "full_title": "From π0 to π1: Action Representation, Embodied Reasoning, Experience and Long-Horizon Physical Autonomy",
+      "authors": ["Physical Intelligence 及合作者"],
+      "org": "Physical Intelligence",
+      "date": "2024-10",
+      "venue": "联合精读（2024–2026，含 π1 官方技术报告）",
+      "links": [
+        { "label": "π1 官方技术报告", "url": "https://www.physicalintelligence.company/download/pi1.pdf" },
+        { "label": "π0（arXiv）", "url": "https://arxiv.org/abs/2410.24164" },
+        { "label": "FAST（arXiv）", "url": "https://arxiv.org/abs/2501.09747" },
+        { "label": "π0.5（arXiv）", "url": "https://arxiv.org/abs/2504.16054" },
+        { "label": "π*0.6 / Recap（arXiv）", "url": "https://arxiv.org/abs/2511.14759" },
+        { "label": "π0.7（arXiv）", "url": "https://arxiv.org/abs/2604.15483" },
+        { "label": "openpi", "url": "https://github.com/Physical-Intelligence/openpi" }
+      ],
+      "page": "papers/pi-family.html",
+      "reading": "papers/pi-family.html",
+      "tldr": "联合精读 π0、FAST、π0.5、π*0.6、π0.7、π1 与七篇其他配套论文：用统一政策分解串起动作表示、知识隔离、分层推理、经验学习、多尺度记忆和实时执行，并以 openpi 固定源码区分公开实现与论文配方。",
+      "tags": ["VLA", "机器人基础模型", "Flow Matching", "FAST", "Knowledge Insulation", "Recap", "MEM", "π1", "联合精读", "源码精读"]
     }
   ],
   "edges": [
