@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RobotChessBench 精读：从零搭建机器人快棋系统</title>
+<meta name="description" content="沿官方固定源码拆解 RobotChessBench：任务与物理裁判、MuJoCo / PhysX 仿真、RGB-D 状态估计、TOPP 与闭环控制、PPO 数据训练、VLM / VLA 推理接入、ELO 评测和从零复建路线。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="robotics-systems" data-node="robot-chess-bench">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head">
+  <div class="kicker">项目精读 · 机器人系统与基准 · 2026-12</div>
+  <h1>把机器人快棋从规则、仿真到评测一步步搭出来</h1>
+  <p class="en-title">RobotChessBench: Can your robot play (bullet) chess?</p>
+  <div class="paper-authors">Valentin Hartmann</div>
+  <div class="paper-affil">项目文章未列单位；作者主页自述曾任 ETH Computational Robotics Lab 博士后，研究任务与运动规划、控制和学习方法的结合。</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://vhartmann.com/robot-chess-bench/" target="_blank" rel="noopener">项目文章 ↗</a>
+    <a class="pill" href="https://github.com/vhartman/robotchessbench/tree/51ca2e4e5aae3d578cdff15d457018fcabc3cb25" target="_blank" rel="noopener">固定源码 51ca2e4 ↗</a>
+    <a class="pill" href="https://vhartmann.com/robot-chess-bench/demo/" target="_blank" rel="noopener">在线 Demo ↗</a>
+    <a class="pill" href="https://x.com/CopperForgeAI/status/2133210987654525392" target="_blank" rel="noopener">第一性原理参考 ↗</a>
+  </div>
+  <div class="paper-stats" data-stats>
+    <div><b>51ca2e4</b><span>源码核验版本（2026-12-22）</span></div>
+    <div><b>500 / 50 Hz</b><span>物理 / 高层控制频率</span></div>
+  </div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">这是项目与源码精读，没有 arXiv 论文和引用指标。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐层精读</h2>
+<p class="notes-intro">本页按一个真正需要做项目的顺序组织：先确定可证伪的目标，再搭最小物理闭环，随后加规划、感知、学习和评测，最后给出从零复建的工程清单。文章事实来自 2026-12-20 的项目主页；实现事实来自官方仓库固定 commit <code>51ca2e4e5aae3d578cdff15d457018fcabc3cb25</code>。标“推算”的数字由本页计算；代码注释里的耗时若未实测，会明确写成“作者代码所述”。</p>
+<div id="notes-body">
+
+<section class="note">
+<h3 id="n-0">0 导读：这个项目真正优化的是什么</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么“机械臂会把棋子从一格搬到另一格”还远远不够？因为作者要比较的是完整对局的胜负，而胜负同时受到棋力、单步耗时、连续操作可靠性和失误恢复时间影响。先把这个总目标写清楚，后面的仿真器、控制器和数据管线才知道各自为什么存在。</div>
+<p>RobotChessBench 把两台机械臂、32 枚有质量和碰撞体积的棋子、一个弹簧棋钟和吃子托盘放进同一个三维物理世界。白方要走 <code>e2e4</code>，系统不能只把字符串从 <code>e2</code> 改成 <code>e4</code>：机械臂必须真的抓起兵、放到目标格、松开、移动到自己的棋钟按钮并按下。物理裁判随后检查所有棋子的位置、姿态和速度；只有当前三维局面恰好对应一个合法走子，回合才结束。</p>
+<p>因此它把三个通常分开的指标压进了同一个外部结果：<b>棋下得更好</b>能把对手将死，<b>动作更快</b>能让对手先超时，<b>执行更可靠</b>能减少恢复和非法按钟所浪费的时间。ELO 只是对这些对局结果做事后汇总，不替代这些物理过程。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="robot-chess-bench/fig/recovery.png" width="800" height="554" alt="Agilus 在 RealMed 环境中撞倒棋子后进行恢复，右侧可见实体棋钟" fetchpriority="high"></div><figcaption><b>官方演示封面。怎么看：</b>中间是带真实 Staunton 外形的棋盘，右侧是带弹簧按钮的棋钟，左下可见意外落到板外的棋子。顶部同时显示剩余时间和撞倒计数，说明“恢复”不是隐藏的仿真重置，而是继续消耗本方时间的物理动作。<a href="https://vhartmann.com/robot-chess-bench/#robotchessbench" target="_blank" rel="noopener">官方演示入口 ↗</a></figcaption></figure>
+<p>读完本页，你应该能够独立完成四件事：画出从 <code>main.py</code> 到物理状态再回传到策略的真实闭环；说清每条数据数组的形状、来源和筛选条件；区分经典 Apex、可选 PPO 残差网络、外部 VLM 和用户自备 VLA 的边界；为自己的机器人项目写出“最小版本 → 瓶颈测量 → 单变量改进 → 回归评测”的实施计划。</p>
+<p class="note-links"><a href="https://vhartmann.com/robot-chess-bench/#the-case-for-chess-as-robotic-benchmark" target="_blank" rel="noopener">项目原文：为什么用机器人象棋做基准 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-1">1 第一性原理：先拆事实、假设和最小闭环</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果完全不看作者选了 MuJoCo、TOPP 或 PPO，我们应该怎样从任务本身推出这些模块？用户给出的第一性原理手册强调把已核实的事实与习惯性假设分开，再设计最小可行版本；本节把这套方法落到机器人系统，而不是把某种热门技术当作起点。</div>
+<div class="note-pre"><b>先补一点背景：目标、约束和实现选择是三样东西。</b><p>“赢一场限时实体象棋”是目标；“棋子有碰撞、控制有延迟、回合由按钟结束”是可以写成测试的约束；“必须使用端到端 VLA”则是一个尚未被证明必要的实现假设。把三者混起来，会在最小系统尚未运行前就背上数据采集和训练成本。</p></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="第一性原理拆解"><table class="compare rows"><thead><tr><th>层级</th><th>本项目中可核实的内容</th><th>由它推出的工程动作</th></tr></thead><tbody>
+<tr><td>目标</td><td>在棋钟耗尽前完成合法物理走子，并赢得对局。</td><td>计时必须围绕“合法走子 + 实体按钟”，不能围绕“策略函数已返回”。</td></tr>
+<tr><td>物理事实</td><td>棋子会滑动、倾倒、碰撞；执行器和传感器有误差与延迟。</td><td>需要刚体动力学、接触、传感器观测和闭环纠错。</td></tr>
+<tr><td>规则事实</td><td>吃子、王车易位、升变会改变一次回合要搬的棋子；乱局必须恢复。</td><td>需要独立的逻辑棋局、连续物理状态和二者之间的裁判。</td></tr>
+<tr><td>可撤回假设</td><td>是否使用学习、是否使用真值位姿、是否使用双机械臂、是否换物理引擎。</td><td>做成配置和适配器，逐个消融，不写死在环境核心。</td></tr>
+<tr><td>最小可行版</td><td>真值位姿 + 一种机械臂 + 圆柱棋子 + 合法走子 + 垂直抓取 + 按钟。</td><td>先让一局无学习系统完整结束，再逐次加入真实外形、噪声、RGB-D 和学习模块。</td></tr>
+</tbody></table></div>
+<p>可靠性要用乘法而不是平均分来想。若每次独立操作的成功率为 \(p\)，连续 \(N\) 次都成功的概率是 \(P=p^N\)。一次完整对局如果每方要执行 40 个回合，那么 \(p=0.8\) 时 \(P=0.8^{40}\approx0.0133\%\)；即使 \(p=0.99\)，也只有约 \(66.9\%\)（均为本站推算，独立假设只是用来暴露复合误差，真实故障通常相关）。所以“单步演示 80% 成功”与“能稳定下完一局”不是同一个交付物。</p>
+<p>最小闭环的验收也应能证伪：让机器人执行一次已知走子；若棋子倾倒，按钟必须拒绝；若把棋子扶正并放正，再按钟才应接受；时钟全程必须减少。这个测试比“网络能输出动作”更早触及系统真正的难点。</p>
+<div class="note-warn"><b>读的时候容易误解的地方：</b>项目主页称“思考走哪步”和“慢速 pick-and-place”分别已有成熟方案，这并不表示把两者拼起来就自然得到高速可靠系统。接口处的棋钟规则、遮挡、误差累积和异常恢复，恰恰构成项目的主要工作量。</div>
+<p class="note-links"><a href="https://x.com/CopperForgeAI/status/2133210987654525392" target="_blank" rel="noopener">第一性原理参考：事实 / 假设、最小版本与证伪问题 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-2">2 先定统一接口：配置、观测、动作和结果</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么同一个环境能同时运行经典控制器、神经网络、云端 VLM 和人类？因为作者先把“系统之间交换什么”固定下来，再让每个实现遵守同一份契约。这是后续所有替换实验的基础。</div>
+<div class="note-pre"><b>先补一点背景：本体感受、特权状态和视觉观测。</b><p>本体感受（proprioception）是机器人自身关节角、速度、末端位姿和夹爪状态；特权状态是仿真器直接给出的棋子真实三维位姿；视觉观测则只给相机 RGB / 深度。前者适合先把控制跑通，最后一项才能检验感知。</p></div>
+<p><code>GameConfig</code> 汇总时限、棋盘、双方机器人、观测模式、物理后端、随机化、种子与计时规则。默认物理步长 <code>sim_dt=0.002s</code>，每次策略调用包含 <code>control_substeps=10</code> 个物理步，所以控制周期为：</p>
+<div class="formula">$$\Delta t_c=0.002\times10=0.020\ \text{s},\qquad f_c=1/\Delta t_c=50\ \text{Hz}$$</div>
+<p>主页报告的一次约 1.9 s 物理走子，大约对应 \(1.9/0.02=95\) 次策略控制和 950 次物理积分（推算）。这解释了为什么控制器的单次计算耗时和是否异步都很重要。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="观测与动作数据契约"><table class="compare rows"><thead><tr><th>对象</th><th>实际字段 / 形状</th><th>系统角色</th></tr></thead><tbody>
+<tr><td><code>Observation</code></td><td>棋钟、当前行动方、<code>proprio</code>、可选 <code>privileged</code>、按相机名索引的 <code>images/depths</code></td><td>每个控制 tick 发给双方，双方可用不同观测模式。</td></tr>
+<tr><td>RGB</td><td>每路 <code>(H,W,3) uint8</code>；默认配置为 256×256，VLM harness 另行标注为 512×512</td><td>原始像素；惰性渲染，访问某路图像才真正计算。</td></tr>
+<tr><td>Depth</td><td>每路 <code>(H,W)</code> 浮点米制深度；含噪声时可能有 NaN / 零 dropout</td><td>供几何反投影，不是神经网络训练图片标签。</td></tr>
+<tr><td><code>PrivilegedBoardObs</code></td><td>FEN、回合开始 FEN、合法 UCI、历史、所有棋子 3D 状态、64 格占用和乱局名单</td><td>规划与裁判之间的标准化棋盘快照。</td></tr>
+<tr><td><code>RobotAction</code></td><td><code>hold</code>、关节位置/增量/阻抗/力矩、末端位姿/增量、magic move</td><td>统一低层接口；夹爪 0 表示开，1 表示合。</td></tr>
+<tr><td><code>StepResult</code></td><td><code>done</code>、结果、被接受走子、行动方、拒绝原因、诊断信息</td><td>把物理执行结果返回给比赛 runner。</td></tr>
+</tbody></table></div>
+<p>对于 VLA，<code>Observation.to_vla_dict()</code> 额外拼出 <code>state_ee_base = [x,y,z,qw,qx,qy,qz,gripper]</code>，形状为 8；<code>ee_delta</code> 接受 4 维或 7 维，<code>ee_pose</code> 接受 4 维或 8 维，关节动作则是 <code>dof+1</code> 维。统一的输入输出使“换一个政策”不需要改裁判。</p>
+<div class="note-warn"><b>读的时候容易误解的地方：</b><code>state</code> 模式仍包含特权棋盘状态；真正无真值应使用 <code>pixels</code>，此时 <code>privileged=None</code>。另外，<code>sim_only</code> 的默认计时主要按仿真步扣钟；要测真实计算延迟，需要选择同步扣费或实时异步模式。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/config.py#L356-L402" target="_blank" rel="noopener">源码：GameConfig ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/env/types.py#L15-L191" target="_blank" rel="noopener">源码：Action / Observation ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-3">3 仿真环境怎么搭：把场景编译成一份物理模型</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>机械臂、棋子、棋盘和棋钟怎样进入同一个可微分不需要、但必须一致推进的物理世界？作者没有手工维护一份巨大 XML，而是从 <code>GameConfig</code> 程序化生成 MJCF，再交给 MuJoCo 编译；这样换机器人或棋子时，几何和执行器仍能一起更新。</div>
+<div class="note-pre"><b>先补一点背景：MJCF、自由关节和接触几何。</b><p>MJCF 是 MuJoCo 的模型描述格式。视觉网格负责“看起来是什么”，碰撞几何负责“碰到后怎样运动”；每枚棋子有自由平移和旋转状态，机械臂由一串关节与执行器组成。视觉越精细不代表接触越稳定，所以 Staunton 棋子还使用多凸包近似碰撞体。</p></div>
+<p>场景构建顺序可以从 <code>build_chess_scene()</code> 直接读出：</p>
+<ol>
+<li>创建根节点、编译器与物理选项：重力 \((0,0,-9.81)\)、<code>implicitfast</code> 积分器、椭圆摩擦锥、多点 CCD 接触。</li>
+<li>建立材质、光照和相机；默认顶视相机位于 \((0,0,0.88)\) m，垂直视场角 54°。</li>
+<li>放桌面、棋盘、吃子托盘和弹簧棋钟；棋钟按钮不是贴图，而是带滑动关节、刚度、阻尼和质量的刚体。</li>
+<li>按起始 FEN 枚举棋子并创建刚体；再按双方配置装配机器人、末端执行器和执行器。</li>
+<li>把 XML 字符串编译成 <code>MjModel</code>，同时保留棋子、关节、执行器和相机的语义句柄。</li>
+</ol>
+<div class="code-title">源码：场景物理参数 · scene/builder.py:328–338</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="场景物理参数源码"><code><span class="src-line"><span class="ln" aria-hidden="true">328</span>    opt_el = ET.SubElement(</span><span class="src-line"><span class="ln" aria-hidden="true">329</span>        mujoco_el,</span><span class="src-line"><span class="ln" aria-hidden="true">330</span>        "option",</span><span class="src-line"><span class="ln" aria-hidden="true">331</span>        timestep=f"{config.sim_dt:.5f}",</span><span class="src-line"><span class="ln" aria-hidden="true">332</span>        gravity="0 0 -9.81",</span><span class="src-line"><span class="ln" aria-hidden="true">333</span>        integrator="implicitfast",</span><span class="src-line"><span class="ln" aria-hidden="true">334</span>        cone="elliptic",</span><span class="src-line"><span class="ln" aria-hidden="true">335</span>        impratio="5",</span><span class="src-line"><span class="ln" aria-hidden="true">336</span>    )</span><span class="src-line"><span class="ln" aria-hidden="true">337</span>    # Multi-point CCD flat-face contact manifold eliminates Cylinder-Box single-point rocking/vibration!</span><span class="src-line"><span class="ln" aria-hidden="true">338</span>    ET.SubElement(opt_el, "flag", multiccd="enable")</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/scene/builder.py#L328-L338" target="_blank" rel="noopener">固定源码链接 ↗</a>。这里每一项都有物理后果：时间步决定积分精度与控制延迟的离散分辨率；<code>implicitfast</code> 提高含阻尼系统的稳定性；多点接触减少圆柱或盒状棋子绕单个接触点摇摆。</p>
+<h4 id="n-3-coords">3.1 棋盘坐标怎样变成机器人米制坐标</h4>
+<p>棋盘每格默认 50 mm，中心是世界原点，a1 到 h8 被映射到连续平面。设 file 索引 \(f=0,\dots,7\)，rank 索引 \(r=0,\dots,7\)，格宽 \(s=0.05\) m，则：</p>
+<div class="formula">$$x=(f-3.5)s,\qquad y=(r-3.5)s,\qquad z_{\text{board}}=0.020\ \text{m}$$</div>
+<p>以 <code>e2</code> 为例，e 是 \(f=4\)，2 是 \(r=1\)，所以中心为 \((0.025,-0.125,0.020)\) m；<code>e4</code> 的 \(r=3\)，中心变成 \((0.025,-0.025,0.020)\) m。机器人因此不必理解字母，只需接收米制目标点。</p>
+<div class="code-title">源码：离散格点 ↔ 连续坐标 · scene/builder.py:53–61</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="棋盘坐标源码"><code><span class="src-line"><span class="ln" aria-hidden="true">53</span>    def square_to_xy(self, sq: int) -&gt; Tuple[float, float]:</span><span class="src-line"><span class="ln" aria-hidden="true">54</span>        f, r = square_to_file_rank(sq)</span><span class="src-line"><span class="ln" aria-hidden="true">55</span>        x = (f - 3.5) * self.square_size</span><span class="src-line"><span class="ln" aria-hidden="true">56</span>        y = (r - 3.5) * self.square_size</span><span class="src-line"><span class="ln" aria-hidden="true">57</span>        return (x, y)</span><span class="src-line"><span class="ln" aria-hidden="true">58</span></span><span class="src-line"><span class="ln" aria-hidden="true">59</span>    def square_center_xyz(self, sq: int, z_offset: float = 0.0) -&gt; np.ndarray:</span><span class="src-line"><span class="ln" aria-hidden="true">60</span>        x, y = self.square_to_xy(sq)</span><span class="src-line"><span class="ln" aria-hidden="true">61</span>        return np.array([x, y, self.board_top_z + z_offset], dtype=np.float64)</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/scene/builder.py#L53-L61" target="_blank" rel="noopener">固定源码链接 ↗</a>。逆向函数则先用 <code>floor</code> 找所在格，再返回相对格中心的最大轴偏移，这个偏移后面会进入裁判容差。</p>
+<h4 id="n-3-board">3.2 一个体现工程经验的细节：64 格视觉，整块碰撞</h4>
+<p>代码创建 64 个极薄且不参与碰撞的视觉方格，却在下方使用一整块平板作为碰撞面。若 64 个盒子分别碰撞，棋子底边可能卡在微小接缝上；把“视觉拓扑”和“物理拓扑”分开，便在不改变外观的情况下去掉这类伪故障。这是比“选哪个仿真器”更实际的建模细节。</p>
+<div class="note-warn"><b>边界：</b>这些物理参数来自作者选择的模型和域随机化范围，并非对某台真实设备的系统辨识结果。作者明确表示没有实机验证；因此 RealMed 应读作“更难的一组假设”，不能读作“已经达到真实世界误差分布”。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/scene/builder.py#L308-L865" target="_blank" rel="noopener">源码：完整场景构建 ↗</a> · <a href="https://vhartmann.com/robot-chess-bench/#the-details" target="_blank" rel="noopener">项目原文：环境选项 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-4">4 最小可运行基线：棋类引擎 + 路径点 + 逆运动学</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>不采数据、不训练模型，怎样先让机器人完成一步棋？答案是把问题拆成离散决策、笛卡尔路径点和关节命令三层：引擎负责“走哪”，路径点负责“手去哪”，逆运动学负责“各关节怎么转”。</div>
+<div class="note-pre"><b>先补一点背景：逆运动学（IK）。</b><p>正运动学从关节角算末端位置；逆运动学反过来，从期望末端位置和姿态求关节角。这个系统用 Mink / QP 以及部分机器人的解析解，并把上一次关节命令作为下一次求解初值，减少解支跳变。</p></div>
+<p><code>SimplePickPlaceAgent</code> 的一次普通走子按下面顺序运行：</p>
+<ol>
+<li>从 <code>turn_start_fen</code> 恢复逻辑棋局，调用默认内置引擎选出一个合法 UCI。</li>
+<li>若吃子，先把被吃棋子移到托盘；若王车易位，额外移动车；升变则由逻辑状态和实体棋子类型同步。</li>
+<li>对要搬的棋子生成 8 段路径：高位对准 → 下降 → 合爪等待 → 抬升 → 高位搬运 → 下降 → 松爪等待 → 抬升。</li>
+<li>再去棋钟上方 → 下压 → 抬起 → 回到安全区。</li>
+<li>若所有路径点结束而回合没有切换，就根据“期望棋盘”和“实际棋盘”的差异规划恢复，再按钟。</li>
+</ol>
+<div class="code-title">源码：一回合怎样展开成路径点 · agents/pick_place.py:261–313</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="简单基线规划源码"><code><span class="src-line"><span class="ln" aria-hidden="true">261</span>    def _plan_turn(self, obs: Observation) -&gt; None:</span><span class="src-line"><span class="ln" aria-hidden="true">262</span>        if obs.privileged is None:</span><span class="src-line"><span class="ln" aria-hidden="true">263</span>            raise ValueError(f"{self.name} requires privileged/state observation mode")</span><span class="src-line"><span class="ln" aria-hidden="true">264</span>        priv = obs.privileged</span><span class="src-line"><span class="ln" aria-hidden="true">265</span>        state = ChessState.from_fen(priv.turn_start_fen)</span><span class="src-line"><span class="ln" aria-hidden="true">266</span>        mv = self._select_chess_move(state, obs.clock.time_left(self.color))</span><span class="src-line"><span class="ln" aria-hidden="true">267</span>        self._planned_move = mv</span><span class="src-line"><span class="ln" aria-hidden="true">268</span>        self._current_turn_fen = priv.turn_start_fen</span><span class="src-line"><span class="ln" aria-hidden="true">269</span>        self._recovery_attempts = 0</span><span class="src-line"><span class="ln" aria-hidden="true">270</span></span><span class="src-line"><span class="ln" aria-hidden="true">271</span>        z_cruise = priv.board_top_z + self.cruise_clearance_m</span><span class="src-line"><span class="ln" aria-hidden="true">272</span>        wps: List[_CartesianWaypoint] = []</span><span class="src-line"><span class="ln" aria-hidden="true">273</span></span><span class="src-line"><span class="ln" aria-hidden="true">274</span>        # 1. Handle capture (standard or en passant)</span><span class="src-line"><span class="ln" aria-hidden="true">275</span>        cap_sq: Optional[int] = None</span><span class="src-line"><span class="ln" aria-hidden="true">276</span>        if mv.is_en_passant:</span><span class="src-line"><span class="ln" aria-hidden="true">277</span>            tf, tr = square_to_file_rank(mv.to_sq)</span><span class="src-line"><span class="ln" aria-hidden="true">278</span>            cap_rank = tr - 1 if self.color == Color.WHITE else tr + 1</span><span class="src-line"><span class="ln" aria-hidden="true">279</span>            cap_sq = file_rank_to_square(tf, cap_rank)</span><span class="src-line"><span class="ln" aria-hidden="true">280</span>        elif state.board[mv.to_sq] is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">281</span>            cap_sq = mv.to_sq</span><span class="src-line"><span class="ln" aria-hidden="true">282</span></span><span class="src-line"><span class="ln" aria-hidden="true">283</span>        if cap_sq is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">284</span>            victim = self._find_piece_on_square(cap_sq, priv)</span><span class="src-line"><span class="ln" aria-hidden="true">285</span>            if victim is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">286</span>                wps.extend(</span><span class="src-line"><span class="ln" aria-hidden="true">287</span>                    self._pick_and_place_waypoints(</span><span class="src-line"><span class="ln" aria-hidden="true">288</span>                        victim, priv.my_next_capture_slot_pos, z_cruise</span><span class="src-line"><span class="ln" aria-hidden="true">289</span>                    )</span><span class="src-line"><span class="ln" aria-hidden="true">290</span>                )</span><span class="src-line"><span class="ln" aria-hidden="true">291</span></span><span class="src-line"><span class="ln" aria-hidden="true">292</span>        # 2. Move our main piece `from_sq -&gt; to_sq`</span><span class="src-line"><span class="ln" aria-hidden="true">293</span>        mover_piece = self._find_piece_on_square(mv.from_sq, priv)</span><span class="src-line"><span class="ln" aria-hidden="true">294</span>        if mover_piece is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">295</span>            tx, ty = self._square_xy(mv.to_sq, priv)</span><span class="src-line"><span class="ln" aria-hidden="true">296</span>            dest_xyz = np.array([tx, ty, priv.board_top_z], dtype=np.float64)</span><span class="src-line"><span class="ln" aria-hidden="true">297</span>            wps.extend(self._pick_and_place_waypoints(mover_piece, dest_xyz, z_cruise))</span><span class="src-line"><span class="ln" aria-hidden="true">298</span></span><span class="src-line"><span class="ln" aria-hidden="true">299</span>        # 3. Move Rook as well if castling</span><span class="src-line"><span class="ln" aria-hidden="true">300</span>        if mv.is_castling:</span><span class="src-line"><span class="ln" aria-hidden="true">301</span>            rook_map = {6: (7, 5), 2: (0, 3), 62: (63, 61), 58: (56, 59)}</span><span class="src-line"><span class="ln" aria-hidden="true">302</span>            r_from, r_to = rook_map[mv.to_sq]</span><span class="src-line"><span class="ln" aria-hidden="true">303</span>            rook_piece = self._find_piece_on_square(r_from, priv)</span><span class="src-line"><span class="ln" aria-hidden="true">304</span>            if rook_piece is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">305</span>                rx, ry = self._square_xy(r_to, priv)</span><span class="src-line"><span class="ln" aria-hidden="true">306</span>                r_dest = np.array([rx, ry, priv.board_top_z], dtype=np.float64)</span><span class="src-line"><span class="ln" aria-hidden="true">307</span>                wps.extend(self._pick_and_place_waypoints(rook_piece, r_dest, z_cruise))</span><span class="src-line"><span class="ln" aria-hidden="true">308</span></span><span class="src-line"><span class="ln" aria-hidden="true">309</span>        # 4. Press the physical chess clock!</span><span class="src-line"><span class="ln" aria-hidden="true">310</span>        wps.extend(self._clock_press_waypoints(priv, z_cruise))</span><span class="src-line"><span class="ln" aria-hidden="true">311</span></span><span class="src-line"><span class="ln" aria-hidden="true">312</span>        self._waypoints = deque(wps)</span><span class="src-line"><span class="ln" aria-hidden="true">313</span>        self._active_wp = None</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/pick_place.py#L261-L313" target="_blank" rel="noopener">固定源码链接 ↗</a>。中间的王车易位分支位于 299–307 行；摘录覆盖 261–313 的连续语句，所有行号均对应固定版本。这个基线的价值是建立正确的因果顺序：先验证走子能被裁判接受，再讨论轨迹是否漂亮或网络是否复杂。</p>
+<p>每个 50 Hz tick，策略把当前插值点向目标推进至多 \(v\Delta t\)，用 IK 求关节目标，再以 <code>RobotAction.joint_pos</code> 发出。到点判定看的是<b>实际末端</b>与路径点的距离，而不是“命令已发送”；每个路径点还有最大步数，避免永远卡住。</p>
+<div class="note-warn"><b>这个基线的已知瓶颈：</b>垂直起降、安全高度、零速拐角和固定托盘都很容易实现，却会浪费时间；开环轨迹一旦遇到延迟和跟踪误差，计划位姿和真实位姿就会分离。后面的优化正是从这些具体失败中长出来的。</div>
+<p class="note-links"><a href="https://vhartmann.com/robot-chess-bench/#some-baselines" target="_blank" rel="noopener">项目原文：基线 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/pick_place.py#L121-L209" target="_blank" rel="noopener">源码：8 段抓取路径 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-5">5 裁判和主循环：为什么物理按钟才意味着回合结束</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>系统怎样避免“策略声称走完就算成功”？关键是让一个独立裁判读取物理状态，并把按钮上升沿、棋盘合法性、时钟更新和逻辑走子提交放在同一个事件里。</div>
+<p>裁判先把每枚棋子的局部竖直轴转换到世界系，计算倾角 \(\theta=\arccos(z_{\text{up}})\)。默认合法落格要求：离格中心最大轴偏移不超过 \(0.46\times50=23\) mm；倾角不超过 0.40 rad（约 22.9°）；棋子高度距板面在 ±25 mm 内；线速度不超过 0.12 m/s。两枚棋子占同一格、棋子仍在飞、棋子悬空或被撞倒，都会进入 <code>displaced/errors</code>。</p>
+<div class="code-title">源码：物理局面通过后才匹配合法走子 · env/validator.py:176–210</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="物理裁判源码"><code><span class="src-line"><span class="ln" aria-hidden="true">176</span>        piece_states = self.extract_piece_states(data)</span><span class="src-line"><span class="ln" aria-hidden="true">177</span>        grid, displaced, errors = self.summarize_grid(piece_states)</span><span class="src-line"><span class="ln" aria-hidden="true">178</span></span><span class="src-line"><span class="ln" aria-hidden="true">179</span>        if errors:</span><span class="src-line"><span class="ln" aria-hidden="true">180</span>            return TurnValidationResult(</span><span class="src-line"><span class="ln" aria-hidden="true">181</span>                is_valid=False,</span><span class="src-line"><span class="ln" aria-hidden="true">182</span>                observed_grid=grid,</span><span class="src-line"><span class="ln" aria-hidden="true">183</span>                displaced_pieces=displaced,</span><span class="src-line"><span class="ln" aria-hidden="true">184</span>                error_reason="Physical board disorder (must restore pieces on your time): " + "; ".join(errors[:3]),</span><span class="src-line"><span class="ln" aria-hidden="true">185</span>            )</span><span class="src-line"><span class="ln" aria-hidden="true">186</span></span><span class="src-line"><span class="ln" aria-hidden="true">187</span>        if list(grid) == chess_state.board:</span><span class="src-line"><span class="ln" aria-hidden="true">188</span>            return TurnValidationResult(</span><span class="src-line"><span class="ln" aria-hidden="true">189</span>                is_valid=False,</span><span class="src-line"><span class="ln" aria-hidden="true">190</span>                observed_grid=grid,</span><span class="src-line"><span class="ln" aria-hidden="true">191</span>                displaced_pieces=displaced,</span><span class="src-line"><span class="ln" aria-hidden="true">192</span>                error_reason="No move made yet (board matches turn-start position)",</span><span class="src-line"><span class="ln" aria-hidden="true">193</span>            )</span><span class="src-line"><span class="ln" aria-hidden="true">194</span></span><span class="src-line"><span class="ln" aria-hidden="true">195</span>        matched = chess_state.match_observed_grid(list(grid))</span><span class="src-line"><span class="ln" aria-hidden="true">196</span>        if matched is None:</span><span class="src-line"><span class="ln" aria-hidden="true">197</span>            return TurnValidationResult(</span><span class="src-line"><span class="ln" aria-hidden="true">198</span>                is_valid=False,</span><span class="src-line"><span class="ln" aria-hidden="true">199</span>                observed_grid=grid,</span><span class="src-line"><span class="ln" aria-hidden="true">200</span>                displaced_pieces=displaced,</span><span class="src-line"><span class="ln" aria-hidden="true">201</span>                error_reason="Observed board does not match any legal chess move",</span><span class="src-line"><span class="ln" aria-hidden="true">202</span>            )</span><span class="src-line"><span class="ln" aria-hidden="true">203</span></span><span class="src-line"><span class="ln" aria-hidden="true">204</span>        return TurnValidationResult(</span><span class="src-line"><span class="ln" aria-hidden="true">205</span>            is_valid=True,</span><span class="src-line"><span class="ln" aria-hidden="true">206</span>            matched_move=matched,</span><span class="src-line"><span class="ln" aria-hidden="true">207</span>            observed_grid=grid,</span><span class="src-line"><span class="ln" aria-hidden="true">208</span>            displaced_pieces=(),</span><span class="src-line"><span class="ln" aria-hidden="true">209</span>            error_reason=None,</span><span class="src-line"><span class="ln" aria-hidden="true">210</span>        )</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/env/validator.py#L163-L210" target="_blank" rel="noopener">固定源码链接 ↗</a>。注意检查顺序：先查乱局，再查是否没走，最后才枚举合法走子。因此即使目标两格碰巧正确，旁边被撞倒的棋子仍会让按钟被拒绝。</p>
+<h4 id="n-5-loop">5.1 一次控制 tick 内的真实顺序</h4>
+<p><code>run_game()</code> 每轮分别为双方获取独立观测，依次调用 <code>update()</code> 与 <code>get_action()</code>，再调用 <code>env.step([a_white,a_black])</code>。在 MuJoCo 环境中，动作先进入延迟队列；每个 2 ms 子步交付到期动作、更新低层阻抗或力矩、推进物理、采样接触力、扣除当前方时钟并检查棋钟按钮。按钮下压到 3.2 mm 触发一次验证，抬起到 1.4 mm 以下才重新武装，避免持续接触被算成多次按钟。</p>
+<div class="dia">
+<div class="dia-title">真实调用链：高层 50 Hz，物理与接触传感器 500 Hz</div>
+<div class="dia-row"><span class="lbl">入口</span><div class="dia-track"><span class="dia-seg kv">CLI 参数 → GameConfig</span><span class="dia-seg w">make_board</span><span class="dia-seg kv">双方 agent.setup</span></div></div>
+<div class="dia-row"><span class="lbl">每 tick</span><div class="dia-track"><span class="dia-seg w">get_player_obs</span><span class="dia-seg kv">update + get_action</span><span class="dia-seg w">延迟 FIFO</span><span class="dia-seg kv">10× mj_step</span><span class="dia-seg w">按钟验证</span></div></div>
+<div class="dia-row"><span class="lbl">事件汇合</span><div class="dia-track"><span class="dia-seg kv">合法：apply_move + increment + 换方</span><span class="dia-seg res">非法：拒绝 + 本方时钟继续走</span></div></div>
+<div class="dia-note">对应 benchmark/runner.py:160–200 与 env/chess_env.py:1490–1648。</div>
+</div>
+<p>成功提交时才调用 <code>chess_state.apply_move</code>、更新回合开始 FEN、给当前方增加 increment 并检查将死或和棋。超时直接让对方获胜。MagicAgent 是单独的参考通道：它瞬移棋子并只扣指定思考时间，用来隔离棋力和给 ELO 定标。</p>
+<div class="note-warn"><b>一个实现层面的边界：</b>环境遇到非有限物理状态或 MuJoCo 警告时，会回滚到最近安全状态并衰减速度，而不是让整局崩溃。这提高了评测存活率，但如果做严格物理对照，应把这类回滚作为故障指标记录下来；当前 <code>StepResult.info</code> 没有单独公开回滚计数。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/env/chess_env.py#L1490-L1648" target="_blank" rel="noopener">源码：完整 step ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/benchmark/runner.py#L125-L262" target="_blank" rel="noopener">源码：比赛主循环 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-6">6 从能走到走快：几何路径、TOPP 和预定位</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么简单基线的 8 段垂直路径安全可靠却慢，Apex 又如何在加速度受限的机械臂上省时间？作者把“经过哪些点”和“以多快经过”分开：前者负责避开棋子，后者在几何路径固定后求满足速度与加速度约束的时间分配。</div>
+<div class="note-pre"><b>先补一点背景：路径和轨迹不同。</b><p>路径只描述空间曲线，没有时间；轨迹还给每个点配上时刻、速度和加速度。TOPP（Time-Optimal Path Parameterization）的任务是在路径 \(q(s)\) 已固定时，选择标量进度 \(s(t)\)，让关节速度、关节加速度以及末端速度/加速度都不越界。</p></div>
+<p>Apex 先把其他棋子抽象成带半径和高度的圆柱障碍，生成只在与障碍相交处抬升的局部平滑曲线；必要时比较直行、左绕、右绕三种候选。随后对每个路径点求 IK，得到 <code>q_path: (N,dof)</code>，再调用 <code>solve_topp</code> 输出等 20 ms 间隔的 <code>q, qd, qdd</code> 和 <code>cart_pos</code>。</p>
+<h4 id="n-6-math">6.1 TOPP 的核心公式怎样从链式法则得到</h4>
+<p>令 \(x=\dot s^2\)。因为 \(\dot s=\sqrt{x}\)，关节速度和加速度为：</p>
+<div class="formula">$$\dot q=q'(s)\dot s=q'\sqrt{x}$$</div>
+<div class="formula">$$\ddot q=q''(s)\dot s^2+q'(s)\ddot s=q''x+q'\ddot s$$</div>
+<p>所以第 \(j\) 个关节的速度约束 \(|q'_j|\sqrt{x}\leq v_j^{\max}\) 直接变成 \(x\leq(v_j^{\max})^2/(q'_j)^2\)。加速度约束 \(|q''_jx+q'_j\ddot s|\leq a_j^{\max}\) 则在给定 \(x\) 后变成对 \(\ddot s\) 的上下界。代码先计算所有位置的速度上限，再从终点向前求“来得及刹车”的包络，最后从起点向前求“能加速到多少”的可达包络，两者取交集。</p>
+<div class="code-title">源码：把几何导数变成速度约束 · agents/topp.py:235–249</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="TOPP 速度约束源码"><code><span class="src-line"><span class="ln" aria-hidden="true">235</span>    # Stack combined acceleration constraints: |alpha_k * s_dd + beta_k * x| &lt;= L_k</span><span class="src-line"><span class="ln" aria-hidden="true">236</span>    # (dof joint rows + 3 Cartesian XYZ acceleration rows)</span><span class="src-line"><span class="ln" aria-hidden="true">237</span>    alpha = np.hstack([q_p, p_p])     # (N, dof + 3)</span><span class="src-line"><span class="ln" aria-hidden="true">238</span>    beta = np.hstack([q_pp, p_pp])    # (N, dof + 3)</span><span class="src-line"><span class="ln" aria-hidden="true">239</span>    limits_acc = np.concatenate([</span><span class="src-line"><span class="ln" aria-hidden="true">240</span>        np.asarray(a_max, dtype=np.float64),</span><span class="src-line"><span class="ln" aria-hidden="true">241</span>        np.array([max_cart_horiz_acc, max_cart_horiz_acc, max_cart_vert_acc], dtype=np.float64),</span><span class="src-line"><span class="ln" aria-hidden="true">242</span>    ])  # (dof + 3,)</span><span class="src-line"><span class="ln" aria-hidden="true">243</span></span><span class="src-line"><span class="ln" aria-hidden="true">244</span>    # 1. Maximum Velocity Curve x_max(s_i) from joint &amp; Cartesian velocity limits</span><span class="src-line"><span class="ln" aria-hidden="true">245</span>    eps = 1e-9</span><span class="src-line"><span class="ln" aria-hidden="true">246</span>    x_vel_joint = np.min((v_max[None, :] ** 2) / (q_p * q_p + eps), axis=1)</span><span class="src-line"><span class="ln" aria-hidden="true">247</span>    p_speed_sq = np.sum(p_p * p_p, axis=1) + eps</span><span class="src-line"><span class="ln" aria-hidden="true">248</span>    x_vel_cart = (max_cart_vel ** 2) / p_speed_sq</span><span class="src-line"><span class="ln" aria-hidden="true">249</span>    x_max = np.minimum(x_vel_joint, x_vel_cart)</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/topp.py#L175-L375" target="_blank" rel="noopener">固定源码：完整 TOPP ↗</a>。<b>推算例子：</b>若某处 \(q'_j=2\)（归一化路径单位）、关节限速 7.5 rad/s，则 \(x\leq7.5^2/2^2=14.0625\)，所以 \(\dot s\leq3.75\)。曲率更大的地方还会被加速度上限进一步压低。</p>
+<h4 id="n-6-premove">6.2 把时间花在不占本方时钟的地方</h4>
+<p>对手行动时，本方棋钟通常不走。Apex 用后台 ponderer 预测少数候选应手，并把末端预定位到棋盘外的安全区；如果 <code>off_turn_mode=safe_zone</code>，可以在不进入棋盘上方保护空域的前提下移动。吃子也不再永远送到固定托盘，而是选择更近的板边或托盘；平滑拐角和阶段链则减少“先到零速、再重新加速”的重复成本。</p>
+<p>这些改动有清楚的先后顺序：先去掉明显慢动作，再优化计算速度，再处理 RealMed 中的闭环误差，再优化恢复，最后反复做微优化。项目公开的 Git 历史只有 2026-12-21 的首次发布与两次网页更新，并没有逐代开发提交；所以这条演进链来自作者的 hillclimbing log，而不是本页根据 Git 历史补写。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="robot-chess-bench/fig/elo-evolution.svg" width="727" height="340" alt="Apex 各代在 Nominal 与 RealMed 60+1 条件下的 ELO 演进" loading="lazy"></div><figcaption><b>官方 ELO 演进图。怎么看：</b>横轴是开发代际，纵轴是 60+1 条件下的 ELO；Nominal 与 RealMed 分开画。应重点看两者差距何时扩大：开环在理想环境中可以很好，噪声与延迟引入后，闭环跟踪、传感和恢复才开始决定成绩。它是作者多轮对局估计的汇总，不是单调提升的数学保证。<a href="https://vhartmann.com/robot-chess-bench/#a-more-optimized-classical-agent" target="_blank" rel="noopener">原图与 hillclimbing log ↗</a></figcaption></figure>
+<div class="note-warn"><b>容易过度解读的一点：</b>“更快机器人”同时改变关节极限、刚度、惯量和作者调参适配，不能把 Agilus 与 FANUC 的全部 ELO 差都归给某一个硬件参数。时间控制、对手池和恢复能力也会共同改变评分。</div>
+<p class="note-links"><a href="https://vhartmann.com/robot-chess-bench/#a-more-optimized-classical-agent" target="_blank" rel="noopener">项目原文：优化顺序 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/apex_agent.py#L2720-L3170" target="_blank" rel="noopener">源码：off-turn 预定位 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-7">7 从开环到闭环：跟踪、接触传感和主动恢复</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么一条离线算好的时间最优轨迹，在更真实的机器人上仍可能抓空或撞倒棋子？因为“命令走到了路径终点”和“机器人实际走到了终点”是两件事；闭环控制器要用实时测量修正进度、前馈力矩和抓取状态。</div>
+<div class="note-pre"><b>先补一点背景：阻抗控制、延迟和扰动观测。</b><p>阻抗命令可写成 \(\tau=\tau_{ff}+K_p(q_d-q)+K_v(\dot q_d-\dot q)\)。\(\tau_{ff}\) 由刚体逆动力学估计重力、科里奥利和加速度前馈，后两项根据误差纠偏。命令晚到会引入相位滞后；质量、摩擦和模型不准则形成扰动。Smith 预测器把尚未生效的命令重放来估计“当前实际等效状态”，扰动观测器估计模型残差。</p></div>
+<p>经典 <code>PathTrackingController</code> 每个 tick 做五步：</p>
+<ol>
+<li>用速度变化与历史命令的相关性估计 0–60 ms 量级的死区时间，并对齐扰动估计。</li>
+<li>重放延迟期间命令，得到预测状态 \(\hat q,\hat{\dot q}\)。</li>
+<li>按路径误差降低进度速度：\(\dot s=1/[1+(\|e\|/e_0)^2]\)。误差越大，沿路径推进越慢。</li>
+<li>计算重力 / 动力学前馈，并随估计延迟降低刚度和调整阻尼。</li>
+<li>把目标关节位置、速度、前馈力矩、增益和夹爪一起打包为 <code>joint_impedance</code>。</li>
+</ol>
+<div class="code-title">源码：误差直接调节路径进度 · agents/controllers.py:288–318</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="闭环路径进度源码"><code><span class="src-line"><span class="ln" aria-hidden="true">288</span>        # 2. Smooth continuous contouring path-progress law `s_dot in (0, 1]`</span><span class="src-line"><span class="ln" aria-hidden="true">289</span>        q_cur, _qd_cur, _qdd_cur = self._sample_path(self._s)</span><span class="src-line"><span class="ln" aria-hidden="true">290</span>        e_norm = float(np.linalg.norm(q_cur - q_hat))</span><span class="src-line"><span class="ln" aria-hidden="true">291</span>        eff_e0 = self.e0 / (1.0 + 14.0 * self._tau_d_hat)</span><span class="src-line"><span class="ln" aria-hidden="true">292</span>        s_dot = 1.0 / (1.0 + (e_norm / eff_e0) ** 2)</span><span class="src-line"><span class="ln" aria-hidden="true">293</span>        self._last_s_dot = float(s_dot)</span><span class="src-line"><span class="ln" aria-hidden="true">294</span></span><span class="src-line"><span class="ln" aria-hidden="true">295</span>        # 3. Advance continuous path progress `s` &amp; sample ZOH-exact interval midpoint `s_mid`</span><span class="src-line"><span class="ln" aria-hidden="true">296</span>        s_next = min(self._T, self._s + s_dot * self.dt)</span><span class="src-line"><span class="ln" aria-hidden="true">297</span>        s_mid = 0.5 * (self._s + s_next)</span><span class="src-line"><span class="ln" aria-hidden="true">298</span>        q_r, qd_r, qdd_r = self._sample_path(s_mid)</span><span class="src-line"><span class="ln" aria-hidden="true">299</span>        self._s = s_next</span><span class="src-line"><span class="ln" aria-hidden="true">300</span></span><span class="src-line"><span class="ln" aria-hidden="true">301</span>        # 4. Chain-rule time-scaled reference velocity &amp; acceleration</span><span class="src-line"><span class="ln" aria-hidden="true">302</span>        qd_des = s_dot * qd_r</span><span class="src-line"><span class="ln" aria-hidden="true">303</span>        qdd_des = (s_dot * s_dot) * qdd_r</span><span class="src-line"><span class="ln" aria-hidden="true">304</span></span><span class="src-line"><span class="ln" aria-hidden="true">305</span>        # 5. Rigid-body inverse dynamics at predicted state + delay-aligned DOB cancellation</span><span class="src-line"><span class="ln" aria-hidden="true">306</span>        # Smoothly attenuate inertial `qdd` feedforward with dead time (`exp(-35 * tau_d_hat)`) so</span><span class="src-line"><span class="ln" aria-hidden="true">307</span>        # phase-shifted acceleration impulses never fight delayed braking; gravity/Coriolis stay 100%!</span><span class="src-line"><span class="ln" aria-hidden="true">308</span>        ff_acc_atten = self.acc_ff_scale * float(np.exp(-35.0 * self._tau_d_hat))</span><span class="src-line"><span class="ln" aria-hidden="true">309</span>        tau_id = self.ik.compute_inverse_dynamics(q_hat, qd_hat, ff_acc_atten * qdd_des)</span><span class="src-line"><span class="ln" aria-hidden="true">310</span>        tau_ff = np.clip(tau_id - self._d_hat, -self.tau_lim * 0.85, self.tau_lim * 0.85)</span><span class="src-line"><span class="ln" aria-hidden="true">311</span></span><span class="src-line"><span class="ln" aria-hidden="true">312</span>        pm_kp, pm_kv = self._phase_margin_gain_scales()</span><span class="src-line"><span class="ln" aria-hidden="true">313</span>        eff_kp_s = self.base_kp_scale * pm_kp * float(kp_scale)</span><span class="src-line"><span class="ln" aria-hidden="true">314</span>        eff_kv_s = self.base_kv_scale * pm_kv * float(kv_scale)</span><span class="src-line"><span class="ln" aria-hidden="true">315</span>        kp = self.kp_nom * eff_kp_s</span><span class="src-line"><span class="ln" aria-hidden="true">316</span>        kv = self.kv_nom * eff_kv_s</span><span class="src-line"><span class="ln" aria-hidden="true">317</span>        cmd_tup = (q_r.copy(), qd_des.copy(), tau_ff.copy(), kp.copy(), kv.copy())</span><span class="src-line"><span class="ln" aria-hidden="true">318</span>        self._cmd_buf.append(cmd_tup)</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/controllers.py#L272-L330" target="_blank" rel="noopener">固定源码链接 ↗</a>。<b>推算：</b>当 \(\|e\|=e_0\) 且延迟可忽略时，\(\dot s=1/2\)，即路径进度速度减半；这说明它不是盲目按原时间播放轨迹。</p>
+<p>Apex 还在事件层增加保护：夹爪开度过小且仍在空中，说明可能抓空；搬运时双侧指垫力同时消失，说明可能掉落；空手接近时腕部峰值力异常，说明可能碰撞。这些事件会取消当前阶段、抬手并重新规划。倒棋恢复则先移动到活目标上方，再根据棋子轴线和周围间隙选择抓取姿态，把棋子竖直抬起、转正、对准目标格、放下并撤离。</p>
+<div class="note-warn"><b>默认配置边界：</b>固定版本中 <code>tactile_control=True</code>，但 <code>rl_recover=False</code>。默认 Agilus 也保留经典跟踪器；代码注释说学习跟踪器自动用于满足条件的 FANUC + FinRay。故不能把主页所有 Apex 成绩统称为“RL 控制器的结果”。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/apex_agent.py#L185-L261" target="_blank" rel="noopener">源码：控制器与权重选择 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/apex_agent.py#L3600-L4273" target="_blank" rel="noopener">源码：事件响应与版本注册 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-8">8 数据到底是什么：在线交互流，而非人工 demonstrations</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>用户最关心的“数据怎么采、怎么清理、样本长什么样”，在这个项目里必须按管线分别回答。经典 Apex 没有训练数据管线；PPO 的轨迹跟踪与恢复模块使用在线仿真 rollout；VLM 的图像是请求时构造的提示包；比赛结果又是一条独立的评测记录管线。</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="四种数据管线"><table class="compare rows"><thead><tr><th>管线</th><th>一条数据是什么</th><th>采集与筛选</th><th>保存什么</th></tr></thead><tbody>
+<tr><td>经典 Apex</td><td>当前观测 → 规划阶段 → 一个动作</td><td>在线读取真值或估计状态，不训练，因此没有 demonstrations、标注或离线清洗。</td><td>默认只保存比赛指标；可选 PGN / 视频。</td></tr>
+<tr><td>PPO 跟踪</td><td><code>obs(188), act(16), old_logp, reward, value, done</code></td><td>8 个持久 MuJoCo worker；320 条程序生成轨迹；限制长度 10–55 knot 且数值有限。</td><td>每轮拼成批次，训练后由新策略重新采；最终保存 actor NPZ 和归一化统计。</td></tr>
+<tr><td>PPO 接触恢复</td><td><code>obs(72), act(6), old_logp, reward, value, done</code></td><td>6 个 worker；80% fallen / 20% crowded upright；3–4 邻居；过滤非有限和飞出场景。</td><td>同样是在线批次；只把当前最佳 actor 与 mean/std 写入 NPZ，critic 不部署。</td></tr>
+<tr><td>VLM 请求</td><td>系统 / 用户 prompt、PNG base64 图像、位姿与可选 FEN / legal moves</td><td>每次决策即时渲染和网格标注；解析失败重试，非法走子回退到合法候选。</td><td>延迟、token、错误和原始最后响应；没有官方 VLM 微调数据集。</td></tr>
+<tr><td>比赛评测</td><td>一局结果、UCI 历史、每步耗时、超时、非法按钟、撞倒与双方剩余时间</td><td>有序黑白配对、每场不同种子、多进程完成后按任务序号汇总。</td><td>JSON 的 <code>summary / leaderboard / matches</code>，另有 PGN。</td></tr>
+</tbody></table></div>
+<p>以 PPO 跟踪器为例，单个 worker 返回的数组分别是 <code>obs:(T,188)</code>、<code>act:(T,16)</code>，其余 <code>logp/rew/val/done:(T,)</code>。默认每轮 \(T=1536\)、8 个 worker，因此拼接后是 12,288 条转移；90 轮的名义总量为 1,105,920 条。接触恢复默认每轮 \(6\times512=3072\) 条、320 轮，名义总量 983,040 条（均为本站按默认参数推算）。</p>
+<div class="code-title">源码：rollout 数据结构与在线采集 · rl/train_residual_tracker.py:65–106</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="PPO 在线数据采集源码"><code><span class="src-line"><span class="ln" aria-hidden="true">65</span>    obs_buf = np.zeros((n_steps, ResidualTrackingPolicy.OBS_DIM), dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">66</span>    act_buf = np.zeros((n_steps, ResidualTrackingPolicy.ACT_DIM), dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">67</span>    logp_buf = np.zeros(n_steps, dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">68</span>    rew_buf = np.zeros(n_steps, dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">69</span>    val_buf = np.zeros(n_steps, dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">70</span>    done_buf = np.zeros(n_steps, dtype=np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">71</span></span><span class="src-line"><span class="ln" aria-hidden="true">72</span>    obs = env.reset()</span><span class="src-line"><span class="ln" aria-hidden="true">73</span>    ep_rets: List[float] = []</span><span class="src-line"><span class="ln" aria-hidden="true">74</span>    ep_ret = 0.0</span><span class="src-line"><span class="ln" aria-hidden="true">75</span>    for t in range(n_steps):</span><span class="src-line"><span class="ln" aria-hidden="true">76</span>        mu, val = _numpy_policy_forward(obs, params, obs_mean, obs_std)</span><span class="src-line"><span class="ln" aria-hidden="true">77</span>        noise = rng.normal(0.0, 1.0, size=ResidualTrackingPolicy.ACT_DIM).astype(np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">78</span>        act = np.clip(mu + std * noise, -1.0, 1.0)</span><span class="src-line"><span class="ln" aria-hidden="true">79</span>        # Gaussian log-prob in action space</span><span class="src-line"><span class="ln" aria-hidden="true">80</span>        logp = float(-0.5 * np.sum(((act - mu) / std) ** 2 + 2.0 * np.log(std) + np.log(2.0 * np.pi)))</span><span class="src-line"><span class="ln" aria-hidden="true">81</span></span><span class="src-line"><span class="ln" aria-hidden="true">82</span>        next_obs, rew, done, _info = env.step(act)</span><span class="src-line"><span class="ln" aria-hidden="true">83</span>        obs_buf[t] = obs</span><span class="src-line"><span class="ln" aria-hidden="true">84</span>        act_buf[t] = act</span><span class="src-line"><span class="ln" aria-hidden="true">85</span>        logp_buf[t] = logp</span><span class="src-line"><span class="ln" aria-hidden="true">86</span>        rew_buf[t] = rew</span><span class="src-line"><span class="ln" aria-hidden="true">87</span>        val_buf[t] = val</span><span class="src-line"><span class="ln" aria-hidden="true">88</span>        done_buf[t] = 1.0 if done else 0.0</span><span class="src-line"><span class="ln" aria-hidden="true">89</span>        ep_ret += rew</span><span class="src-line"><span class="ln" aria-hidden="true">90</span>        if done:</span><span class="src-line"><span class="ln" aria-hidden="true">91</span>            ep_rets.append(ep_ret)</span><span class="src-line"><span class="ln" aria-hidden="true">92</span>            ep_ret = 0.0</span><span class="src-line"><span class="ln" aria-hidden="true">93</span>            obs = env.reset()</span><span class="src-line"><span class="ln" aria-hidden="true">94</span>        else:</span><span class="src-line"><span class="ln" aria-hidden="true">95</span>            obs = next_obs</span><span class="src-line"><span class="ln" aria-hidden="true">96</span></span><span class="src-line"><span class="ln" aria-hidden="true">97</span>    _, last_val = _numpy_policy_forward(obs, params, obs_mean, obs_std)</span><span class="src-line"><span class="ln" aria-hidden="true">98</span>    return {</span><span class="src-line"><span class="ln" aria-hidden="true">99</span>        "obs": obs_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">100</span>        "act": act_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">101</span>        "logp": logp_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">102</span>        "rew": rew_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">103</span>        "val": val_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">104</span>        "done": done_buf,</span><span class="src-line"><span class="ln" aria-hidden="true">105</span>        "last_val": np.array([last_val], dtype=np.float32),</span><span class="src-line"><span class="ln" aria-hidden="true">106</span>        "ep_ret": np.array([float(np.mean(ep_rets)) if ep_rets else ep_ret], dtype=np.float32),</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/train_residual_tracker.py#L58-L107" target="_blank" rel="noopener">固定源码链接 ↗</a>。这里“清理”主要是任务生成与运行时质量门：轨迹太短/太长或数值非有限就不入库，恢复 episode 遇到爆炸则立即以负奖励终止。它不是人工数据审阅流水线，也没有公开去重、标注审核或数据版本管理。</p>
+<p>归一化统计也是数据的一部分。跟踪器先让经典控制器在 80 个 episode 上运行，把沿途观测汇总成 <code>obs_mean</code> 和 <code>obs_std</code>；随后训练和部署都冻结这份统计。恢复策略则跨多种机器人、夹爪和棋子收集几何参考控制器的观测。训练与部署共用同一个构造函数，避免在线特征顺序和实际推理特征顺序漂移。</p>
+<div class="note-warn"><b>可复现性缺口：</b>仓库没有公开逐轮 rollout 原始数据、训练日志或每次发布权重的训练元数据；NPZ 只含 actor 权重和归一化统计。即使默认超参可重跑，也无法只凭仓库把某个历史权重与唯一一次训练运行对应起来。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/tracking_env.py#L90-L202" target="_blank" rel="noopener">源码：轨迹库生成与质量门 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/train_contact_recovery.py#L66-L115" target="_blank" rel="noopener">源码：恢复 rollout ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-9">9 模型设计：小网络只学经典控制器的残差</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>项目里的“模型”究竟是不是一个从像素直接输出关节动作的巨型 VLA？公开代码给出的答案很明确：默认高分系统以经典模块为主，两个可训练模块都是小型 tanh MLP，并且在已有几何或动力学控制骨架上学习修正量。</div>
+<h4 id="n-9-tracker">9.1 跟踪残差网络：188 维历史 → 16 维修正</h4>
+<p>最近 5 帧各含 32 个量：6 维位置误差、6 维速度误差、6 维实测速度、6 维参考加速度、6 维估计实际加速度、路径进度和名义进度速度。再加未来 2 / 4 tick 的路径差分各 6 维，以及上一动作 16 维，所以总维度为：</p>
+<div class="formula">$$5\times32+12+16=188$$</div>
+<p>实际发布权重为 <code>188→96→96→16</code>。输出 6 维关节位置微调、6 维前馈力矩微调、进度速度修正、刚度修正、阻尼修正和路径时间提前量。路径提前量沿已有无碰撞样条采样，避免为了补偿延迟而直接切进旁边棋子。</p>
+<div class="code-title">源码：训练和部署共享的纯 NumPy 前向 · agents/controllers.py:408–413</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="跟踪网络前向源码"><code><span class="src-line"><span class="ln" aria-hidden="true">408</span>    def act(self, obs: np.ndarray) -&gt; np.ndarray:</span><span class="src-line"><span class="ln" aria-hidden="true">409</span>        x = (obs.astype(np.float32, copy=False) - self.obs_mean) / np.maximum(self.obs_std, 1e-5)</span><span class="src-line"><span class="ln" aria-hidden="true">410</span>        x = np.clip(x, -8.0, 8.0)</span><span class="src-line"><span class="ln" aria-hidden="true">411</span>        h1 = np.tanh(x @ self.w1 + self.b1)</span><span class="src-line"><span class="ln" aria-hidden="true">412</span>        h2 = np.tanh(h1 @ self.w2 + self.b2)</span><span class="src-line"><span class="ln" aria-hidden="true">413</span>        return np.tanh(h2 @ self.w3 + self.b3).astype(np.float64)</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/controllers.py#L366-L413" target="_blank" rel="noopener">固定源码链接 ↗</a>。输入先标准化并裁剪到 [-8,8]，两次隐藏层和输出都用 tanh，因此输出天然在 [-1,1]；下游再按各物理量尺度映射。本页直接读取 NPZ 头部核对过 <code>w1:(188,96), w2:(96,96), w3:(96,16)</code>，没有采用训练文件顶部已过时的“150→128→128→13”注释。</p>
+<h4 id="n-9-recovery">9.2 接触恢复网络：72 维状态 → 6 维速度 / 姿态 / 夹爪修正</h4>
+<p>恢复观测由 11 维本体状态、10 维力觉、22 维目标棋子状态、最近 4 个邻居各 5 维、上一动作 6 维和 3 个阶段线索组成：</p>
+<div class="formula">$$11+10+22+4\times5+6+3=72$$</div>
+<p>输出依次是基座坐标系的三轴末端速度、腕 yaw、腕 pitch 和夹爪修正。它先由几何状态机给出 \(u_{ref}\)，再加经过低通滤波的网络残差：</p>
+<div class="formula">$$u_t=\operatorname{clip}\left(u_{ref,t}+S\,\bar a_t,-1,1\right),\qquad \bar a_t=(1-\alpha)\bar a_{t-1}+\alpha a_t,\ \alpha=0.4$$</div>
+<p>机器人专用权重实际是 <code>72→192→192→6</code>；多本体通用权重是 <code>72→128→128→6</code>。训练脚本默认 <code>hidden=192</code> 与前者一致，文件顶部“72→128→128→6”只对应较早或通用配置，应以实际权重形状为准。</p>
+<div class="note-pre"><b>为什么不直接让网络学整个动作：</b>几何参考已经知道“接近、夹住、抬高、转正、放下”的基本顺序；PPO 只需学习接触、邻居绕行和误差修正。这样初始策略就不是随机乱动，动作尺度与安全边界也能由经典层约束。</div>
+<div class="note-warn"><b>能力边界：</b>两条网络都不看 RGB 图像。跟踪器吃关节 / 路径历史；恢复策略吃目标棋子真值或估计姿态、邻居与力觉。仓库的 VLA 接口允许接入图像模型，但没有附带一个训练完成的端到端 VLA。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/contact_recovery_env.py#L455-L604" target="_blank" rel="noopener">源码：72 维观测构造 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/contact_recovery_env.py#L1257-L1411" target="_blank" rel="noopener">源码：残差如何变成关节命令 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-10">10 训练闭环：PPO、GAE、奖励和最佳权重选择</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>在线数据怎样变成网络更新，训练器又如何防止一次好运就把差权重保存下来？两个训练脚本都是纯 JAX PPO：并行采样、GAE、裁剪目标、Adam、小批量重复训练、固定种子评测，再按多工况综合分保存最佳 actor。</div>
+<div class="note-pre"><b>先补一点背景：PPO 为什么保留 old_logp。</b><p>新策略更新后，旧动作在新旧策略下的概率比 \(r_t=\pi_\theta(a_t|s_t)/\pi_{old}(a_t|s_t)\) 用来衡量分布偏移。PPO 不让这个比率无限放大收益，而是在优势为正或负时分别通过 <code>min</code> 截断过度乐观更新。</p></div>
+<div class="formula">$$L_{clip}=\mathbb E_t\left[\min(r_tA_t,\operatorname{clip}(r_t,1-\epsilon,1+\epsilon)A_t)\right]$$</div>
+<p>代码最小化的是 \(-L_{clip}\)，再加价值函数损失并减熵奖励。<b>推算例子：</b>若 \(A_t=2,r_t=1.3,\epsilon=0.18\)，两项分别为 2.6 和 \(1.18\times2=2.36\)，取 2.36；若 \(A_t=-2\)，两项为 -2.6 和 -2.36，取更保守的 -2.6。跟踪器使用 \(\epsilon=0.18\)，恢复使用 0.20。</p>
+<h4 id="n-10-gae">10.1 GAE 怎样把一串奖励变成学习信号</h4>
+<p>先算时序差分残差 \(\delta_t=r_t+\gamma V(s_{t+1})-V(s_t)\)，终止时下一状态值乘 0；再从后向前累计：</p>
+<div class="formula">$$A_t=\delta_t+\gamma\lambda(1-d_t)A_{t+1},\qquad R_t=A_t+V(s_t)$$</div>
+<p>若 \(r_t=1,V(s_t)=0.4,V(s_{t+1})=0.5,\gamma=0.99\) 且未终止，则 \(\delta_t=1+0.99\times0.5-0.4=1.095\)（推算）。\(\lambda\) 越小，越多依赖价值函数的短期估计；越大，则更多保留长轨迹回报。跟踪默认 \(\gamma=0.99,\lambda=0.95\)，恢复默认 0.985 / 0.96。</p>
+<div class="code-title">源码：PPO 损失 · rl/train_residual_tracker.py:246–267</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="PPO 损失源码"><code><span class="src-line"><span class="ln" aria-hidden="true">246</span>    def ppo_loss(p, obs_b, act_b, old_logp_b, adv_b, ret_b):</span><span class="src-line"><span class="ln" aria-hidden="true">247</span>        x = jnp.clip((obs_b - obs_mean_j) / jnp.maximum(obs_std_j, 1e-5), -8.0, 8.0)</span><span class="src-line"><span class="ln" aria-hidden="true">248</span>        h1 = jnp.tanh(x @ p["w1"] + p["b1"])</span><span class="src-line"><span class="ln" aria-hidden="true">249</span>        h2 = jnp.tanh(h1 @ p["w2"] + p["b2"])</span><span class="src-line"><span class="ln" aria-hidden="true">250</span>        mu = jnp.tanh(h2 @ p["w3"] + p["b3"])</span><span class="src-line"><span class="ln" aria-hidden="true">251</span>        log_std = jnp.clip(p["log_std"], -3.5, -0.3)</span><span class="src-line"><span class="ln" aria-hidden="true">252</span>        std = jnp.exp(log_std)</span><span class="src-line"><span class="ln" aria-hidden="true">253</span>        logp = -0.5 * jnp.sum(((act_b - mu) / std) ** 2 + 2.0 * log_std + jnp.log(2.0 * jnp.pi), axis=-1)</span><span class="src-line"><span class="ln" aria-hidden="true">254</span>        ratio = jnp.exp(jnp.clip(logp - old_logp_b, -10.0, 10.0))</span><span class="src-line"><span class="ln" aria-hidden="true">255</span>        pg1 = ratio * adv_b</span><span class="src-line"><span class="ln" aria-hidden="true">256</span>        pg2 = jnp.clip(ratio, 0.82, 1.18) * adv_b</span><span class="src-line"><span class="ln" aria-hidden="true">257</span>        pi_loss = -jnp.mean(jnp.minimum(pg1, pg2))</span><span class="src-line"><span class="ln" aria-hidden="true">258</span>        ent = jnp.mean(jnp.sum(log_std + 0.5 * jnp.log(2.0 * jnp.pi * jnp.e), axis=-1))</span><span class="src-line"><span class="ln" aria-hidden="true">259</span></span><span class="src-line"><span class="ln" aria-hidden="true">260</span>        vh1 = jnp.tanh(x @ p["vw1"] + p["vb1"])</span><span class="src-line"><span class="ln" aria-hidden="true">261</span>        vh2 = jnp.tanh(vh1 @ p["vw2"] + p["vb2"])</span><span class="src-line"><span class="ln" aria-hidden="true">262</span>        v_pred = jnp.squeeze(vh2 @ p["vw3"] + p["vb3"], axis=-1)</span><span class="src-line"><span class="ln" aria-hidden="true">263</span>        # Huber critic loss keeps nominal/viscous and high-variance hard-jitter regimes well-conditioned</span><span class="src-line"><span class="ln" aria-hidden="true">264</span>        err = v_pred - ret_b</span><span class="src-line"><span class="ln" aria-hidden="true">265</span>        abs_e = jnp.abs(err)</span><span class="src-line"><span class="ln" aria-hidden="true">266</span>        v_loss = jnp.mean(jnp.where(abs_e &lt;= 8.0, 0.5 * err * err, 8.0 * (abs_e - 4.0)))</span><span class="src-line"><span class="ln" aria-hidden="true">267</span>        return pi_loss + 0.5 * v_loss - 0.0015 * ent</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/train_residual_tracker.py#L246-L282" target="_blank" rel="noopener">固定源码链接 ↗</a>。actor 输出头零初始化，因此第 0 轮等价于经典控制器；Adam 做全局梯度裁剪，学习率余弦衰减。每轮数据做 3 个 epoch、每批 512；恢复则先做 6 轮 critic warmup，再做 4 个 epoch、每批 256，并在平均 KL 超阈值时提前停止当轮。</p>
+<h4 id="n-10-reward">10.2 奖励怎样对应最终系统目标</h4>
+<p>跟踪奖励同时惩罚时间、横向路径误差、向下 Z 偏差、腕姿误差、超额末端加速度、动作抖动和终点速度。这里把“快”与“不碰棋子”拆开：降低横向误差主要防碰撞，限制加速度纹波主要防夹持滑脱，固定每步成本推动尽快完成。</p>
+<p>恢复奖励使用势函数差 \(\Phi(s_t)-\Phi(s_{t-1})\)，再加一次性抓取 / 竖起 / 落位里程碑、成功终奖和时间 / 碰撞惩罚。只悬停不动时势差为 0，却仍支付时间成本，因此不能靠永远拿着棋子刷分。非有限状态或棋子飞出则返回 -8 并终止，防止异常样本继续污染训练。</p>
+<p>模型选择也不只看训练回报：跟踪器在固定种子的 nominal / viscous / medium / hard 各 32 个 episode 上评测；恢复器跨机器人、夹爪和棋子组合评测 fallen 与 crowded upright 场景。最佳综合分才保存为 NPZ。这里的固定种子减少比较噪声，但也意味着这些场景属于开发期筛选集，不应再被当成完全未见测试集。</p>
+<div class="note-warn"><b>训练证据边界：</b>项目文章当时说 RL 跟踪在部分机器人有效、恢复 RL 尚未优于改进经典版；固定仓库后来又附带实际权重与可选接入，但主页表格没有为这些开关单独给出完整对照。因此“有训练代码和权重”只证明可运行路径存在，不证明 RL 对每个机器人都有 ELO 增益。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/train_residual_tracker.py#L200-L376" target="_blank" rel="noopener">源码：跟踪训练器 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/rl/train_contact_recovery.py#L199-L417" target="_blank" rel="noopener">源码：恢复训练器 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-11">11 RGB-D 感知管线：从像素恢复可规划的棋子状态</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>当 <code>privileged=None</code>，经典规划器需要的目标棋子位置、姿态、身份和合法走子从哪里来？作者选择“几何状态估计器 + 同一个 Apex”，让下游规划器基本不变；这条管线本身也是经典视觉与规则记忆的混合系统。</div>
+<div class="note-pre"><b>先补一点背景：RGB-D 和针孔相机。</b><p>RGB 给颜色，D 给每个像素沿相机光线的深度。若像素为 \((u,v)\)，图像高宽为 \(H,W\)，垂直视场角为 \(\theta\)，则 \(f_y=H/[2\tan(\theta/2)]\)，主点 \((c_x,c_y)\) 位于图像中心。归一化光线为 \(((u-c_x)/f_y,-(v-c_y)/f_y,-1)\)，乘深度并经过相机外参 \(R,t\) 就得到世界三维点。</p></div>
+<div class="formula">$$p_c=[r_xd,\ r_yd,\ -d]^\top,\qquad p_w=R_{wc}p_c+t_{cam}$$</div>
+<p>实际代码还估计焦距缩放 \(f_s\)，因此 \(x_c=f_sr_xd,y_c=f_sr_yd\)。<b>推算：</b>在 256×256、54° 视场下，\(f_y=128/\tan27^\circ\approx251.2\)。若顶视相机到板面约 0.86 m，50 mm 一格在板面约对应 \(251.2\times0.05/0.86\approx14.6\) 像素；这说明 256 图像是几何分割可用的量级，但毫米级估计仍需要多像素聚合、深度和平滑。</p>
+<p>完整更新顺序如下：</p>
+<ol>
+<li><b>深度清理：</b>剔除无效深度，以 3×3 中值填补孤立 dropout。</li>
+<li><b>一次性自标定：</b>利用已知板厚和外框尺寸，从中央平面深度拟合板面，再从四条深度边缘估计倾斜、yaw、XY 偏移和焦距缩放。这里用的是板的几何，不是棋子真值。</li>
+<li><b>反投影：</b>把整幅深度图变成世界点云；缓存单位光线，避免每帧重复构造。</li>
+<li><b>遮挡处理：</b>遮住高于棋子的机械臂像素，再用双方本体状态补出低位手爪与前臂遮挡；被挡格子暂时保留记忆，不把机械臂误认成新棋子。</li>
+<li><b>棋子聚类：</b>利用高度、顶部冠部点云和颜色聚类，尽量降低侧壁视差；用高度先区分站立与倒伏，避免把外形不对称的马误判为倒下。</li>
+<li><b>身份与规则同步：</b>自己的已接受走子直接更新内部 <code>ChessState</code>；对手走子则枚举合法转移，按未遮挡区域的占用 / 颜色差异、时间变化、手部线索和预计算候选排序。</li>
+<li><b>平滑与不确定性：</b>对静止格做增益下限为 0.12 的递推平均，输出每格位置不确定度；下游据此扩大预抓取开口和障碍圆柱。</li>
+</ol>
+<div class="code-title">源码：深度点云与机械臂遮挡 · perception/state_estimator.py:682–703</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="RGB-D 反投影源码"><code><span class="src-line"><span class="ln" aria-hidden="true">682</span>        # Apply calibrated rigid camera-to-world transform (fast vectorized float32, &lt; 0.4 ms)</span><span class="src-line"><span class="ln" aria-hidden="true">683</span>        fs = np.float32(self._cal_focal_scale)</span><span class="src-line"><span class="ln" aria-hidden="true">684</span>        xc = (fs * ray_x) * d_clean</span><span class="src-line"><span class="ln" aria-hidden="true">685</span>        yc = (fs * ray_y) * d_clean</span><span class="src-line"><span class="ln" aria-hidden="true">686</span>        zc = -d_clean</span><span class="src-line"><span class="ln" aria-hidden="true">687</span>        R = self._cal_R_wc.astype(np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">688</span>        t = self._cal_t_cam.astype(np.float32)</span><span class="src-line"><span class="ln" aria-hidden="true">689</span>        x_w = R[0, 0] * xc + R[0, 1] * yc + R[0, 2] * zc + t[0]</span><span class="src-line"><span class="ln" aria-hidden="true">690</span>        y_w = R[1, 0] * xc + R[1, 1] * yc + R[1, 2] * zc + t[1]</span><span class="src-line"><span class="ln" aria-hidden="true">691</span>        z_w = R[2, 0] * xc + R[2, 1] * yc + R[2, 2] * zc + t[2]</span><span class="src-line"><span class="ln" aria-hidden="true">692</span></span><span class="src-line"><span class="ln" aria-hidden="true">693</span>        z_top = float(self.env_info.board_top_z)</span><span class="src-line"><span class="ln" aria-hidden="true">694</span>        sq_s = float(self.env_info.square_size)</span><span class="src-line"><span class="ln" aria-hidden="true">695</span>        half_play = 4.0 * sq_s + 0.018</span><span class="src-line"><span class="ln" aria-hidden="true">696</span>        outer_hw = max(4.0 * sq_s + 0.015, float(self.env_info.safe_zone_xy_margin) - 0.020)</span><span class="src-line"><span class="ln" aria-hidden="true">697</span></span><span class="src-line"><span class="ln" aria-hidden="true">698</span>        # 1. High-link robot arm mask: anything strictly above tallest King crown (`z_top + 84 mm`) is a robot link!</span><span class="src-line"><span class="ln" aria-hidden="true">699</span>        # Morphological opening (3x3) removes isolated depth-noise spikes BEFORE dilating over wrists/fingers!</span><span class="src-line"><span class="ln" aria-hidden="true">700</span>        high_arm_raw = (valid_eff &amp; (z_w &gt; z_top + 0.084)).astype(np.uint8)</span><span class="src-line"><span class="ln" aria-hidden="true">701</span>        high_arm = cv2.morphologyEx(high_arm_raw, cv2.MORPH_OPEN, np.ones((3, 3), dtype=np.uint8))</span><span class="src-line"><span class="ln" aria-hidden="true">702</span>        dil_k = max(5, int(round(9 * (h_img / 256.0))) | 1)</span><span class="src-line"><span class="ln" aria-hidden="true">703</span>        arm_mask = cv2.dilate(high_arm, np.ones((dil_k, dil_k), dtype=np.uint8)) &gt; 0</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/perception/state_estimator.py#L654-L1092" target="_blank" rel="noopener">固定源码：反投影、聚类与遮挡 ↗</a>。遮挡记忆是有意使用的时间先验：它避免遮挡瞬间误报乱局，也意味着估计器不是逐帧独立识别。若记忆已与真实局面分叉，就需要重扫和规则校验来修复。</p>
+<p>最后，估计器重新构造一个 <code>PrivilegedBoardObs</code>，字段名字与真值观测相同，再注入原 <code>Observation</code>。这是一个非常实用的架构取舍：规划器看到的是统一状态契约，而评测者可以通过 <code>pixels</code> 配置确保真值没有从输入泄漏。</p>
+<div class="note-warn"><b>证据边界：</b>“zero-GT”指策略不读取仿真器棋子真值，不代表没有先验。系统知道棋盘尺寸、相机模型、棋子尺寸集合、初始 FEN、规则、自己的计划和已提交走子；这些都应在与端到端视觉模型比较时写进实验口径。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/perception/state_estimator.py#L1241-L1773" target="_blank" rel="noopener">源码：完整 update 与状态注入 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-12">12 VLM / VLA 管线：模型接在哪一层，输出如何落地</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果要把 Gemini、DeepSeek、OpenAI 兼容服务或自己的 VLA 接进来，应该让它输出棋步、末端路径点，还是逐 tick 动作？项目提供三种抽象层级，每层替换掉的工作量和需要承担的时延不同。</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="模型接入层级"><table class="compare rows"><thead><tr><th>接口</th><th>模型看到什么</th><th>模型输出什么</th><th>下游还保留什么</th></tr></thead><tbody>
+<tr><td><code>VLMMoveAgent</code></td><td>顶视 / 斜视 RGB、时钟；按消融可附 FEN 和合法 UCI</td><td>JSON 中一个 UCI，例如 <code>{"move":"e2e4"}</code></td><td>magic 执行用于隔离视觉棋力，或 Apex 负责物理执行。</td></tr>
+<tr><td><code>VLMEEPoseAgent</code></td><td>图像、当前末端位姿、全部格点和棋钟米制坐标</td><td>一个或多个 <code>pos/gripper/dwell_steps</code> 路径点</td><td>环境把末端位姿限速并经 IK 变为关节位置；模型负责恢复时也要自己给新路径。</td></tr>
+<tr><td><code>VLAPolicyAgent</code></td><td><code>to_vla_dict()</code> 的图像、深度、本体、语言与棋钟</td><td><code>(action_dim,)</code> 或 <code>(H,action_dim)</code> chunk</td><td>动作解析、坐标系转换、限速 / lead clamp、IK 和物理规则。</td></tr>
+</tbody></table></div>
+<p>VLM 请求不是把 NumPy 数组直接发给 HTTP 服务，而是先给图像加棋盘坐标、裁剪或保留棋钟视野，再编码成 PNG base64，最后按 OpenAI / Gemini / Anthropic 等协议拼 JSON。默认温度为 0.1、最大输出 256 token、HTTP 超时 45 秒，并记录调用次数、token、延迟、解析重试与回退。</p>
+<figure class="paper-fig"><div class="imgs"><img src="robot-chess-bench/fig/prompt-overhead.png" width="512" height="512" alt="VLM 顶视输入，带 a-h 和 1-8 坐标" loading="lazy"><img src="robot-chess-bench/fig/prompt-angled.png" width="512" height="512" alt="VLM 斜视输入，带棋盘坐标" loading="lazy"></div><figcaption><b>官方 VLM 输入示例。怎么看：</b>左图是白方视角的紧密裁剪顶视图，右图是斜视图；边缘的 a–h / 1–8 标签把像素识别锚定到 UCI 坐标。左下机械臂已经遮住了部分棋子，这也是系统需要多视角和状态记忆的原因。黑方需要使用对应方向的视角与提示，否则容易出现行列反转。<a href="https://vhartmann.com/robot-chess-bench/#some-llm-agents" target="_blank" rel="noopener">原图与完整 prompt ↗</a></figcaption></figure>
+<p>VLA 适配器的 action chunk 逻辑很短，但决定了实时行为：只有队列空时才重新推理；二维输出只把前 <code>min(replan_every,H)</code> 个动作入队；每个 tick 弹出一个，按动作类型缩放并转成 <code>RobotAction</code>。例如 <code>H=8,replan_every=4</code> 表示模型一次计划 8 步，却只执行前 4 步就重规划。</p>
+<div class="code-title">源码：action chunk 与重规划 · agents/vla_adapter.py:107–135</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="VLA 动作分块源码"><code><span class="src-line"><span class="ln" aria-hidden="true">107</span>    def get_action(self) -&gt; RobotAction:</span><span class="src-line"><span class="ln" aria-hidden="true">108</span>        obs = self._latest_obs</span><span class="src-line"><span class="ln" aria-hidden="true">109</span>        if obs is None or not obs.is_my_turn:</span><span class="src-line"><span class="ln" aria-hidden="true">110</span>            return RobotAction.hold()</span><span class="src-line"><span class="ln" aria-hidden="true">111</span></span><span class="src-line"><span class="ln" aria-hidden="true">112</span>        if not self._chunk_queue:</span><span class="src-line"><span class="ln" aria-hidden="true">113</span>            vla_dict = obs.to_vla_dict()</span><span class="src-line"><span class="ln" aria-hidden="true">114</span>            if self.use_chess_engine_hint:</span><span class="src-line"><span class="ln" aria-hidden="true">115</span>                self._build_engine_hint(obs)</span><span class="src-line"><span class="ln" aria-hidden="true">116</span>                if self._cached_hint_text is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">117</span>                    vla_dict["language_instruction"] = self._cached_hint_text</span><span class="src-line"><span class="ln" aria-hidden="true">118</span>                    vla_dict["target_move_uci"] = self._cached_hint_uci</span><span class="src-line"><span class="ln" aria-hidden="true">119</span></span><span class="src-line"><span class="ln" aria-hidden="true">120</span>            raw_out = np.asarray(self.policy_fn(vla_dict), dtype=np.float64)</span><span class="src-line"><span class="ln" aria-hidden="true">121</span>            if raw_out.ndim == 1:</span><span class="src-line"><span class="ln" aria-hidden="true">122</span>                self._chunk_queue.append(raw_out)</span><span class="src-line"><span class="ln" aria-hidden="true">123</span>            elif raw_out.ndim == 2:</span><span class="src-line"><span class="ln" aria-hidden="true">124</span>                limit = min(self.replan_every, raw_out.shape[0])</span><span class="src-line"><span class="ln" aria-hidden="true">125</span>                for i in range(limit):</span><span class="src-line"><span class="ln" aria-hidden="true">126</span>                    self._chunk_queue.append(raw_out[i])</span><span class="src-line"><span class="ln" aria-hidden="true">127</span>            else:</span><span class="src-line"><span class="ln" aria-hidden="true">128</span>                raise ValueError(f"Expected 1D or 2D array from VLA policy_fn, got shape {raw_out.shape}")</span><span class="src-line"><span class="ln" aria-hidden="true">129</span></span><span class="src-line"><span class="ln" aria-hidden="true">130</span>        vec = self._chunk_queue.popleft().copy()</span><span class="src-line"><span class="ln" aria-hidden="true">131</span>        if self.action_type == "ee_delta":</span><span class="src-line"><span class="ln" aria-hidden="true">132</span>            vec[:3] *= self.pos_scale</span><span class="src-line"><span class="ln" aria-hidden="true">133</span>            if vec.shape[0] == 7:</span><span class="src-line"><span class="ln" aria-hidden="true">134</span>                vec[3:6] *= self.rot_scale</span><span class="src-line"><span class="ln" aria-hidden="true">135</span>        return RobotAction.from_vla_vector(vec, action_type=self.action_type, frame=self.frame)</span></code></pre>
+<p><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/vla_adapter.py#L99-L139" target="_blank" rel="noopener">固定源码链接 ↗</a>。对手回合会清空 chunk，避免把过期动作带到下一回合。若需要外部模型真正实时运行，还要用 runner 的 <code>realtime_async</code> 模式，把模型放到持续后台线程；渲染仍在主线程完成，避免 MuJoCo EGL 在线程间崩溃。</p>
+<div class="note-warn"><b>接口存在不等于训练配方存在：</b>公开仓库没有 OpenVLA / π0 的微调数据、loss、optimizer 或发布 checkpoint。把自己的模型包成 callable 就能评测，但“怎样把这个模型训练到会下棋”仍需要你自己建立 imitation / RL 数据闭环。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/vlm_harness.py#L285-L584" target="_blank" rel="noopener">源码：UCI harness ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/agents/base.py#L50-L154" target="_blank" rel="noopener">源码：异步执行器 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-13">13 推理、部署与跨仿真器：公开系统实际能交付到哪里</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>训练完以后怎样进入 50 Hz 控制，怎样让另一套物理引擎复用同一策略，又怎样通过网页操作？更重要的是，公开仓库的“部署”边界停留在哪里？</div>
+<h4 id="n-13-infer">13.1 本地策略推理：JAX 只在训练时需要</h4>
+<p>PPO 训练用 JAX 自动微分和 JIT；部署时读取 NPZ，以 NumPy 做两次矩阵乘和 tanh，再把输出交给经典控制器。critic、<code>log_std</code> 和优化器状态都不需要进入机器人运行时。文件附带 Agilus / FANUC 的跟踪与恢复权重，以及一个多本体恢复权重。代码注释声称跟踪约 18–22 μs、恢复约 15 μs；本页只做静态源码与权重形状核验，没有在本机重测这些延迟。</p>
+<p>棋类引擎也采用“训练框架不进入控制线程”的同类思路：首次使用通过 <code>gcc -O3 -shared -fPIC</code> 编译 C99 引擎，再由 <code>ctypes</code> 调用；后台 pondering 独立于 Python GIL。没有编译器时退回 Python 引擎，但速度和搜索深度口径会改变。</p>
+<h4 id="n-13-physx">13.2 PhysX 5 迁移：换积分器，不换策略和裁判</h4>
+<p><code>make_board</code> 根据 <code>sim_backend="sapien"</code> 创建 <code>SapienChessBenchEnv</code>。子类把同一个已编译 MuJoCo 场景中的几何、关节与网格转换为 SAPIEN / PhysX 5 对象，覆写 <code>step()</code> 调用 <code>sapien_scene.step()</code>；每个子步再把 PhysX 的位姿和速度同步回 <code>self.data</code>，供原有观测、FK、渲染和物理裁判读取。</p>
+<p>因此“zero-shot sim-to-sim”具体指：不重新训练或改 Apex 策略，让同一套动作契约在另一套接触求解器上运行。它能暴露对 MuJoCo 接触细节的过拟合，却仍共享几何模型、控制接口、随机化假设和裁判；它不是实机迁移证据。</p>
+<h4 id="n-13-web">13.3 两种 Web 交付</h4>
+<ul>
+<li><b>本地实时 UI：</b><code>python3 main.py --web ...</code> 启动 Flask 服务，物理在 Python 进程中运行，浏览器提供棋盘、时钟、图像和人机接口。</li>
+<li><b>纯浏览器 Demo：</b><code>web_demo</code> 带 MuJoCo WASM、Three.js 和导出场景，静态 HTTP 服务即可运行；它适合展示和交互，不是 PPO 训练器。</li>
+</ul>
+<div class="note-pre"><b>从零复现时先补依赖锁定：</b>固定 commit 的 <code>pyproject.toml</code> 声明了 MuJoCo、mink、NumPy、SciPy、trimesh、imageio 和 Pillow；但源码还直接导入 OpenCV（<code>cv2</code>）、Flask，训练器还导入 JAX。这些没有出现在对应基础或可选依赖里，且发布 NPZ 未记录训练环境。复建项目时应在自己的 lockfile 中显式固定它们，并记录编译器、Stockfish 和物理后端版本。</div>
+<div class="note-warn"><b>真实机器人部署边界：</b>作者明确说没有实机测试。公开代码也没有 ROS / ROS 2 驱动、真实相机标定服务、急停、看门狗或实机安全控制层。把这套系统移到实体设备时，这些是与模型接入同样重要的新工作包。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/env/sapien_env.py#L935-L1038" target="_blank" rel="noopener">源码：PhysX step ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/pyproject.toml" target="_blank" rel="noopener">源码：发布依赖清单 ↗</a> · <a href="https://vhartmann.com/robot-chess-bench/demo/" target="_blank" rel="noopener">官方浏览器 Demo ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-14">14 评测集怎么做：场景矩阵、计时口径和 ELO 定标</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>这个项目没有一个下载后运行一次的图片测试集，那“评测集”在哪里？它由可重复生成的初始局面、机器人 / 棋子 / 观测 / 动力学 / 时限组合和有序对局组成；最终评级则由这些对局结果与固定 Stockfish 锚点共同决定。</div>
+<h4 id="n-14-matrix">14.1 第一层：任务与场景矩阵</h4>
+<div class="table-scroll" tabindex="0" role="region" aria-label="评测场景矩阵"><table class="compare rows"><thead><tr><th>轴</th><th>公开选项</th><th>要回答的问题</th></tr></thead><tbody>
+<tr><td>物理后端</td><td>MuJoCo；SAPIEN 3 / PhysX 5</td><td>策略是否过拟合单一接触求解器？</td></tr>
+<tr><td>动力学</td><td>nominal / light(mild) / medium(RealMed) / hard</td><td>延迟、观测滞后、质量 / 摩擦 / 增益误差增大时能否恢复？</td></tr>
+<tr><td>视觉随机化</td><td>off / mild / medium / hard</td><td>光照、纹理、颜色、杂物、相机外参和 RGB-D 噪声变化时是否稳定？</td></tr>
+<tr><td>机器人与夹爪</td><td>Agilus、FANUC、OpenArm、Yaskawa、UR5e、Franka、SCARA；多种夹爪 / 吸盘</td><td>增益来自算法还是单一本体调参？</td></tr>
+<tr><td>棋子</td><td>box / cylinder / sculpted / Staunton / 自定义 mesh</td><td>简单几何上的成功能否迁移到冠部悬挑和非对称马？</td></tr>
+<tr><td>信息</td><td>privileged / state / pixels / both；顶视、斜视、腕部</td><td>棋力、感知和操作分别贡献多少？</td></tr>
+<tr><td>时限</td><td>30+0、60+1、300+5 等</td><td>更宽松的时间能否换取更少故障？</td></tr>
+<tr><td>规则</td><td>locked / safe_zone / unrestricted；吃子、王车易位、升变、恢复</td><td>优化是否仍遵守实体比赛约束？</td></tr>
+</tbody></table></div>
+<p>RealMed 的默认参数可以具体追溯：高层棋盘观测延迟 24±8 ms；机器人链路质量 / 惯量 ±15%，关节阻尼 ±20%，执行器增益 ±12%；棋子质量 ±15%，水平质心偏移 ±1.2 mm；编码器位置噪声标准差 0.0015 rad，腕力噪声 0.12 N。Agilus / FANUC 的总线基准延迟各 5 ms、jitter 1.2 ms、滤波时间常数 4 ms，medium 再把延迟尺度乘 1.5，并在每场乘 0.80–1.25 的随机因子。它们是仿真假设，不是实测置信区间。</p>
+<h4 id="n-14-games">14.2 第二层：有序循环赛和可追踪记录</h4>
+<p><code>run_tournament</code> 对每个不同 agent 的 <code>(i,j)</code> 有序对都生成一场比赛，因此同一对策略会交换黑白；若共有 \(n\) 个策略、<code>rounds=R</code>，总局数为 \(Rn(n-1)\)。每场使用 <code>base_seed + match_idx</code>，多进程执行后仍按 <code>match_idx</code> 汇总。默认 example 中 3 个策略、1 轮会产生 \(3\times2=6\) 局。</p>
+<p>每局 <code>GameResult</code> 同时记录 UCI、PGN、最终 FEN、仿真与墙钟耗时、实时因子、双方剩余时间、计算时间、非法按钟、off-turn 违规、撞倒次数和每步时长。对系统优化而言，超时原因和 knocks/game 往往比一个 ELO 总数更能指出下一次该修哪里。</p>
+<h4 id="n-14-elo">14.3 第三层：从胜负到 Bradley–Terry / ELO</h4>
+<p>基本 ELO 期望胜率为：</p>
+<div class="formula">$$E_W=\frac{1}{1+10^{(R_B-R_W)/400}}$$</div>
+<p>若白方高 400 分，则 \(E_W=1/(1+0.1)\approx90.91\%\)（推算）。代码先逐局更新非锚点分数 \(R\leftarrow R+K(S-E)\)，其中默认 \(K=32\)，胜 / 和 / 负对应 \(S=1/0.5/0\)；同时保存完整 history。</p>
+<p>最终 <code>calibrate_ratings</code> 用全部 history 重新拟合顺序无关的 Bradley–Terry MAP，而不是把逐局更新值当最终榜单。令 \(b=\ln10/400\)，一场白方得分为 \(S_g\)，则：</p>
+<div class="formula">$$p_g=\operatorname{sigmoid}(b(r_{W_g}-r_{B_g})),\qquad \ell=\sum_g[S_g\log p_g+(1-S_g)\log(1-p_g)]-\sum_i\frac{(r_i-\mu)^2}{2\sigma_0^2}$$</div>
+<p>默认弱高斯先验尺度 <code>prior_scale_elo=400</code>，锚点分数固定；代码用 Newton 迭代更新非锚点，并由信息矩阵的逆估计标准误。Stockfish magic 锚点只花计算时间、没有物理移动时间，使不同机器人系统能接到同一个相对量尺。</p>
+<div class="note-warn"><b>ELO 的四个边界：</b>它依赖对手池、时限、黑白平衡和锚点设置；不同文章或不同时间控制的 ELO 不能直接混排。样本少时标准误可能很大；将死、超时和规则上限和棋虽然都可进入胜负拟合，代表的工程能力却不同。仓库公开了评级算法和测试，没有公开主页每张表背后的完整原始 tournament JSON，因此本页不能独立重算主页所有分数。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/benchmark/elo.py#L503-L636" target="_blank" rel="noopener">源码：循环赛 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/chessbench/benchmark/elo.py#L265-L367" target="_blank" rel="noopener">源码：Bradley–Terry MAP ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-15">15 结果怎么读：分数背后的比较条件与失败原因</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>主页上的约 2500 ELO、约 2000 RGB-D ELO 和 VLM 的低分分别说明什么？只有把引擎、机器人、观测、时限和失败指标放在同一行，才能判断提升来自棋力、执行还是感知。</div>
+<p>作者最强的经典系统在真值 RealMed、60+1 下，Agilus + C++ 引擎为 2566 ELO；换 Stockfish 3000 后为 2749。二者平均单步都约 1.9 s、撞倒约 0.1 次 / 局，因此主要差异更像来自棋类决策。FANUC + C++ 为 1872，单步 2.4 s、撞倒 1.3 次 / 局；机器人和执行差异同时存在。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="真值 RealMed 主要结果"><table><thead><tr><th>策略</th><th>引擎</th><th>机器人</th><th>30+0</th><th>60+1</th><th>300+5</th><th>60+1 单步</th><th>撞倒/局</th></tr></thead><tbody>
+<tr><td>Apex v5</td><td>SF3000</td><td>Agilus</td><td>1016</td><td>2749</td><td>2858</td><td>1.9 s</td><td>0.1</td></tr>
+<tr><td>Apex v5</td><td>C++</td><td>Agilus</td><td>720</td><td>2566</td><td>2283</td><td>1.9 s</td><td>0.1</td></tr>
+<tr><td>Apex v5</td><td>C++</td><td>FANUC</td><td>720</td><td>1872</td><td>2499</td><td>2.4 s</td><td>1.3</td></tr>
+<tr><td>Apex v4</td><td>C++</td><td>FANUC</td><td>627</td><td>2002</td><td>2263</td><td>2.0 s</td><td>1.6</td></tr>
+<tr><td>Apex v1</td><td>C++</td><td>FANUC</td><td>—</td><td>1781</td><td>2181</td><td>2.3 s</td><td>1.9</td></tr>
+<tr><td>NeverTimeout</td><td>无</td><td>FANUC</td><td>627</td><td>900</td><td>709</td><td>1.7 s</td><td>0.3</td></tr>
+<tr><td>Simple</td><td>Python</td><td>FANUC</td><td>—</td><td>518</td><td>—</td><td>7.4 s</td><td>0.0</td></tr>
+<tr><td>Magic Apex（参考）</td><td>C++</td><td>无物理执行</td><td>2579</td><td>2579</td><td>2579</td><td>0.0 s</td><td>0.0</td></tr>
+</tbody></table></div>
+<p>30+0 下绝对分数普遍大跌，因为任何物理执行时间都更昂贵；Magic Apex 不受时限影响，所以它不是可击败的实体机器人，而是棋力参照。300+5 也不一定让分数都更高，因为评级是整个对手池中的相对量，而不是“每分钟成功步数”。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="robot-chess-bench/fig/elo-time-control.svg" width="811" height="340" alt="不同机器人和时限下的 ELO" loading="lazy"></div><figcaption><b>官方时限对照图。怎么看：</b>横轴列出 30+0、60+0、60+1、300+5 等条件，纵轴为 ELO，不同颜色 / 标记对应机器人与观测组合。读图时先固定同一策略，再看放宽时限是否提升；随后比较同一时限下的机器人差异。由于对手构成和物理可靠性同时变化，不能把纵轴解释为绝对棋力。<a href="https://vhartmann.com/robot-chess-bench/#tournament-performance" target="_blank" rel="noopener">原图与 tournament 表 ↗</a></figcaption></figure>
+<p>无真值表中，Agilus RGB-D + 腕部 + SF3000 为 2565，单步 1.9 s、0.6 knocks/game；Agilus 顶视 RGB-D + C++ 为 2181；加腕部为 2057；FANUC RGB-D + 腕部 + C++ 为 2006。加腕部的行比纯顶视 C++ 低，提醒我们这是不同对照配置的比赛结果，不应直接宣称“腕部相机造成负增益”，除非其余引擎、对手池和调参严格一致并有重复试验。</p>
+<p>VLM 对照则更清楚地暴露了感知与推理延迟：Robotics-ER 2 think 在 Vision + legals 下约 1281 ELO、3.1 s / 次、0% illegal；Vision-only 降到约 470 ELO、7.0 s / 次、17% illegal。DeepSeek-V4.1-Flash no-think 的 Vision-only 非法率达到 59%。作者还报告低思考档位对两个 Gemini 配置分别带来 +523 和 +459 ELO，但思考同时增加延迟。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="robot-chess-bench/fig/vlm-grounding-thinking.svg" width="554" height="322" alt="VLM 思考与视觉接地消融的 ELO 和延迟" loading="lazy"></div><figcaption><b>官方 VLM 消融图。怎么看：</b>把每个点同时按横轴延迟和纵轴 ELO 读，不能只按排名看；同一模型有无 thinking、有无 FEN / legal moves 是不同条件。向右意味着更慢，向上意味着更强。Vision-only 同时增加非法走子和响应时间，因此“感知成本”包含准确率与时延两部分。<a href="https://vhartmann.com/robot-chess-bench/#some-llm-agents" target="_blank" rel="noopener">原图与模型列表 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="robot-chess-bench/fig/vlm-leaderboard.svg" width="626" height="426" alt="经典机器人和 VLM 的总体 ELO 对照" loading="lazy"></div><figcaption><b>官方总榜。怎么看：</b>经典物理系统、VLM 离散棋步和 VLM 直接末端控制处在同一图中，但输入信息、执行接口和时限并不完全相同。正确结论是“当前通用模型尚未在这个完整系统任务上超过调优经典栈”，而不是由一张图推出通用模型在所有机器人任务上都较差。<a href="https://vhartmann.com/robot-chess-bench/#tournament-performance" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>负面结果同样重要：非思考 VLM 在大优局面仍会三次重复，直接末端控制会在抓空后重复同一动作，棋子倒下后也不能可靠扶正。这些失败与 Apex 的事件检测、重扫和恢复状态机形成具体对照，指出通用模型需要补的是闭环行为，而不仅是更大的棋类知识。</p>
+<div class="note-warn"><b>实验设计评价：</b>项目包含大量故障场景和跨引擎测试，但主页是工程报告，没有为每个 hillclimb 改动给出同预算、同种子、带置信区间的独立消融。最稳妥的用法是把 ELO 当作系统选择的综合信号，再利用 knocks、超时、非法按钟和单步耗时定位机制。</div>
+<p class="note-links"><a href="https://vhartmann.com/robot-chess-bench/#tournament-performance" target="_blank" rel="noopener">项目原文：完整表格 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-16">16 从零复建：一套可执行的项目规划与验收门</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果把象棋换成插接、分拣或装配，一个零基础但学习能力很强的技术负责人应怎样安排工作包、依赖关系和验收？答案是先把“物理完成事件”做成端到端骨架，再让每次扩展只改变一个瓶颈变量。</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="从零复建路线"><table class="compare rows"><thead><tr><th>阶段</th><th>要实现的最小内容</th><th>必须通过的验收</th><th>对应本项目</th></tr></thead><tbody>
+<tr><td>0. 写任务契约</td><td>目标、物理完成事件、时限、失败和恢复规则；列出事实 / 假设。</td><td>能写出成功与三类失败的确定性测试，不含“用大模型”之类实现词。</td><td>合法物理局面 + 实体按钟才换方。</td></tr>
+<tr><td>1. 建最小世界</td><td>一个机器人、一种简单物体、米制坐标、重力、接触和固定相机。</td><td>物体可稳定静止；碰撞不穿透；相同种子可复现初始状态。</td><td>圆柱棋子、整块碰撞板、500 Hz MuJoCo。</td></tr>
+<tr><td>2. 统一数据契约</td><td>Config / Observation / Action / StepResult；仿真真值与策略输入分离。</td><td>pixels 模式无法意外读到真值；每个数组写清形状、单位、坐标系。</td><td><code>privileged=None</code>；8D 状态和 7D ee_delta。</td></tr>
+<tr><td>3. 做经典基线</td><td>任务规划、路径点、IK、夹爪、完成事件和简单重试。</td><td>不训练就能完成完整 episode；异常时 episode 不崩溃。</td><td>Simple 的 8 段路径和物理恢复。</td></tr>
+<tr><td>4. 先建指标再优化</td><td>每步耗时、成功率、碰撞、拒绝、恢复时间、计算时间、终止原因。</td><td>每次改动输出同格式 JSON / PGN / 视频，可比较同种子旧新版本。</td><td>GameResult + EloTracker。</td></tr>
+<tr><td>5. 优化轨迹与控制</td><td>平滑路径、速度 / 加速度约束、闭环跟踪、安全区预定位。</td><td>标称与含延迟环境分别测；同时报告速度和故障，避免只快不稳。</td><td>TOPP + PathTrackingController。</td></tr>
+<tr><td>6. 加感知</td><td>相机标定、深度清理、遮挡、状态估计、历史同步、不确定度。</td><td>真值不泄漏；遮挡 / 阴影 / 缺深度测试；估计误差进入规划安全边界。</td><td>RGBDBoardStateEstimator + wrist refiner。</td></tr>
+<tr><td>7. 只在残差处学习</td><td>选择经典系统最弱的子任务；在线 rollout、归一化、奖励、PPO、固定评测。</td><td>零残差等于经典基线；训练 / 部署共用特征构造；与经典版同条件对照。</td><td>188→96→96→16 与 72→192→192→6。</td></tr>
+<tr><td>8. 接入通用模型</td><td>选择 UCI、路径点或 tick 动作层；结构化输出、重试、异步、延迟计费。</td><td>比较模型质量与端到端延迟；非法输出不能变成危险动作。</td><td>VLMMove / VLMEE / VLAPolicy。</td></tr>
+<tr><td>9. 做迁移与发布</td><td>第二物理后端、依赖锁定、固定权重 / commit、回归测试、演示 UI。</td><td>新后端无需改策略；公开未知项；实机另做驱动、急停和安全验证。</td><td>PhysX 5、Flask、MuJoCo WASM。</td></tr>
+</tbody></table></div>
+<h4 id="n-16-loop">16.1 每周真正运行的爬山循环</h4>
+<ol>
+<li><b>找主因：</b>按超时、撞倒、抓空、恢复失败、非法输出和计算耗时分桶，而不是先看网络结构。</li>
+<li><b>写一个可证伪假设：</b>例如“主要超时来自扶正时仍使用静态目标”，它预言“改成活体目标重瞄后恢复超时会下降”。</li>
+<li><b>做最小改动：</b>只改恢复目标更新，不同时换机器人、棋类引擎和时限。</li>
+<li><b>跑两级验证：</b>先跑定向故障场景，再跑同对手池的完整循环赛。</li>
+<li><b>保留或回退：</b>同时看 ELO、单步耗时、knocks/game 和非法按钟；若 ELO 升但尾部故障显著增加，要查是否牺牲稳健性。</li>
+<li><b>冻结版本：</b>记录代码 commit、依赖、权重哈希、配置、种子和原始结果，下一轮以此为基线。</li>
+</ol>
+<p>如果一定要训练端到端 VLA，可以在第 7 步后新增一条数据工作流：让经典 Apex 充当教师，保存每 tick 的图像、本体、语言、动作 chunk、接受 / 拒绝事件和恢复标签；按完整对局划分 train / validation / test，避免同一局相邻帧泄漏；把碰撞、抓空和恢复纳入训练，而非只收成功演示。这个方案是本页基于接口给出的复建建议，官方仓库尚未附带这套数据集或模仿学习训练器。</p>
+<div class="note-pre"><b>最小数据表可以这样设计：</b>一行或一条 chunk 至少含 <code>episode_id, tick, seed, config_hash, camera_rgb_paths, depth_paths, proprio, action, done, clock_event, failure_type</code>。清洗规则必须能自动执行：缺帧、非有限数值、动作形状错误、坐标系不一致、跨回合 chunk、物理回滚都标出来；原始记录只追加，清洗输出带版本，便于重放。</div>
+<div class="note-warn"><b>项目管理的取舍：</b>“先把经典系统做扎实”不是为了排斥学习，而是为了得到可执行教师、故障标签、真实瓶颈和对照组。没有这些，端到端系统即使失败，也很难知道应该补数据、改模型还是改规则。</div>
+<p class="note-links"><a href="https://github.com/vhartman/robotchessbench/blob/51ca2e4e5aae3d578cdff15d457018fcabc3cb25/tests/" target="_blank" rel="noopener">官方测试目录：可把哪些场景变成验收门 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-impact">后来怎么样了：公开发布、已知边界与下一步</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>文章之后公开了什么，哪些主张仍然待验证？公开仓库把文章中的系统变成了可安装接口、发布权重、测试和浏览器 Demo，但时间很短，不能把“代码已发布”误写成“已被独立复现”。</div>
+<p>项目文章发布于 2026-12-20；官方 GitHub 仓库在 2026-12-21 首次公开发布，随后两次提交主要调整 ELO 预设、人类模式和网页 Demo 布局。本页固定的是第三次提交 <code>51ca2e4</code>。截至 2026-12-22 的 GitHub API 快照为 0 star、0 fork，且仓库根目录没有整体开源许可证文件；OpenArm 子资产另有自己的 LICENSE / NOTICE。使用代码和资产前应查看后续许可更新。</p>
+<p>当前最重要的边界有五个：</p>
+<ul>
+<li><b>实机：</b>作者没有实体机器人验证；跨 PhysX 仍属于仿真到仿真。</li>
+<li><b>时间博弈：</b>策略主要通过时间压力和物理耗时估值做启发式权衡，还没有完整的“落后时故意打时间战”博弈策略。</li>
+<li><b>学习收益：</b>公开训练器和权重已存在，但不同机器人上的 RL 增益需要独立同条件消融；恢复 RL 默认仍关闭。</li>
+<li><b>通用模型：</b>直接控制实验包含抓空循环和倒棋恢复失败；更好的 prompt、视角、记忆和专门恢复策略都可能改变结果。</li>
+<li><b>复现证据：</b>主页未附全部原始对局 JSON，公开仓库也未附逐轮训练日志和完整环境锁定；ELO 与微秒延迟应按作者报告理解。</li>
+</ul>
+<p>作者下一步明确看好专门的恢复策略，并希望有人在真实机器人上运行。对复建者而言，最有价值的后续实验是：固定同一引擎和机器人，依次打开闭环、力觉、学习跟踪、学习恢复和腕部感知，分别报告成功、尾部恢复时间与 ELO 标准误，再跨 MuJoCo / PhysX 和实机重复。</p>
+<p class="note-links"><a href="https://vhartmann.com/robot-chess-bench/#limitations" target="_blank" rel="noopener">项目原文：限制 ↗</a> · <a href="https://vhartmann.com/robot-chess-bench/#conclusion" target="_blank" rel="noopener">项目原文：结论 ↗</a> · <a href="https://github.com/vhartman/robotchessbench/commits/master/" target="_blank" rel="noopener">官方提交记录 ↗</a></p>
+</section>
+
+</div>
+
+<h2 id="authors">作者</h2>
+<p class="w-note">项目文章只有单一作者；以下背景来自作者公开主页，项目页未列机构署名。</p>
+<div class="author-cards">
+  <div class="author-card"><b>Valentin Hartmann</b><div class="aff">机器人研究者；曾任 ETH Computational Robotics Lab 博士后</div>研究真实世界多智能体任务与运动规划、不确定性，以及 RL / IL / VLA 与经典方法的结合。此前在 TU Berlin 的 Marc Toussaint LIS 组研究 TAMP，并有 Intrinsic 运动与控制团队经历。<a href="https://vhartmann.com/" target="_blank" rel="noopener">作者主页 ↗</a></div>
+</div>
+
+<h2 id="impact">项目状态</h2>
+<ul>
+<li><b>形式</b>：技术文章 + 开源代码 + 可交互 Demo；没有对应 arXiv 论文和会议发表记录。</li>
+<li><b>公开范围</b>：仿真环境、经典基线、Apex、RGB-D 估计、两条 PPO 训练器、NumPy 权重、VLM / VLA 适配、循环赛和测试。</li>
+<li><b>核验范围</b>：本页读取固定源码与 NPZ 数组头，核对了调用链、配置和权重形状；未在本机安装 MuJoCo / JAX 或重跑完整棋局与训练，未调用付费 VLM。</li>
+</ul>
+
+<h2 id="more">延伸阅读</h2>
+<ul>
+<li><a href="pi-family.html">π 家族联合精读：通用机器人政策怎样表示动作与经验</a></li>
+<li><a href="worldaa.html">WorldAA：异构模型的协议匹配与系统评测</a></li>
+<li><a href="https://vhartmann.com/robot-chess-bench/">RobotChessBench 项目原文与视频</a></li>
+<li><a href="../index.html">返回论文书架</a></li>
+</ul>
+
+<p class="license-note">本页是对项目文章与固定源码的中文独立精读，正文为本站撰写，不是全文翻译。官方图取自 <a href="https://vhartmann.com/robot-chess-bench/" target="_blank" rel="noopener">项目主页</a>，保留原始语义并附来源链接；项目页与官方仓库根目录未单独标注整体许可，OpenArm 资产另有许可文件。源码摘录链接到固定 commit 并保留真实行号。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 项目精读</footer>
+</body>
+</html>

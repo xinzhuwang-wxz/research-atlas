@@ -255,6 +255,10 @@ pre {
   padding: 14px 16px; overflow-x: auto; font-size: .84rem; line-height: 1.6; margin: 14px 0;
 }
 pre code { font-size: inherit; }
+.table-scroll { max-inline-size: 100%; overflow: auto; }
+pre.src-code { tab-size: 4; }
+pre.src-code .ln { display: inline-block; inline-size: 3.2em; margin-inline-end: 1em; color: var(--text-3); text-align: right; user-select: none; }
+pre.src-code .src-line { display: block; min-inline-size: max-content; }
 pre .tok-c { color: var(--text-3); font-style: italic; }
 pre .tok-k { color: var(--c-tgt); font-weight: 600; }
 pre .tok-s { color: var(--c-act); }

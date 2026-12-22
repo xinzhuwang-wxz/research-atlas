@@ -729,6 +729,18 @@ window.ATLAS_REGISTRY = {
       "compare_fields": []
     },
     {
+      "id": "robotics-systems",
+      "title": "机器人系统与基准：从仿真到可靠执行",
+      "short": "机器人系统",
+      "status": "papers-only",
+      "page": "index.html",
+      "summary": "从任务规则、物理仿真、状态估计、规划控制和在线学习，到计时评测与跨仿真器验证，拆解可复现的机器人系统管线。",
+      "reading_order": ["robot-chess-bench"],
+      "lanes": [],
+      "milestones": [],
+      "compare_fields": []
+    },
+    {
       "id": "test",
       "title": "测试分类：精读流程验收",
       "short": "测试分类",
@@ -6207,6 +6219,28 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/pi-family.html",
       "tldr": "联合精读 π0、FAST、π0.5、π*0.6、π0.7、π1 与七篇其他配套论文：用统一政策分解串起动作表示、知识隔离、分层推理、经验学习、多尺度记忆和实时执行，并以 openpi 固定源码区分公开实现与论文配方。",
       "tags": ["VLA", "机器人基础模型", "Flow Matching", "FAST", "Knowledge Insulation", "Recap", "MEM", "π1", "联合精读", "源码精读"]
+    },
+    {
+      "id": "robot-chess-bench",
+      "track": "robotics-systems",
+      "also": ["physical-intelligence", "world-evaluation"],
+      "kind": "paper",
+      "lane": "",
+      "title": "RobotChessBench：机器人快棋系统",
+      "full_title": "RobotChessBench: Can your robot play (bullet) chess?",
+      "authors": ["Valentin Hartmann"],
+      "org": "独立机器人研究者（原 ETH Computational Robotics Lab 博士后）",
+      "date": "2026-12",
+      "venue": "开源项目与技术文章（2026-12-20）",
+      "links": [
+        { "label": "项目主页", "url": "https://vhartmann.com/robot-chess-bench/" },
+        { "label": "官方源码（固定 commit）", "url": "https://github.com/vhartman/robotchessbench/tree/51ca2e4e5aae3d578cdff15d457018fcabc3cb25" },
+        { "label": "在线 Demo", "url": "https://vhartmann.com/robot-chess-bench/demo/" }
+      ],
+      "page": "papers/robot-chess-bench.html",
+      "reading": "papers/robot-chess-bench.html",
+      "tldr": "把棋力、机械臂速度、抓取可靠性和失误恢复放进同一枚物理棋钟：只有合法走子且实际按下按钮才结束回合并换取加时。主基线由棋类引擎、RGB-D 几何估计、TOPP 轨迹与闭环控制组成；仓库另附两条可选 PPO 残差策略训练管线，并提供 VLM / VLA 接入与跨物理引擎评测。",
+      "tags": ["机器人基准", "MuJoCo", "SAPIEN", "RGB-D", "TOPP", "PPO", "VLM", "VLA", "源码精读", "第一性原理"]
     }
   ],
   "edges": [
