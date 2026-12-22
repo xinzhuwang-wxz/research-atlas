@@ -735,7 +735,7 @@ window.ATLAS_REGISTRY = {
       "status": "papers-only",
       "page": "index.html",
       "summary": "从任务规则、物理仿真、状态估计、规划控制和在线学习，到计时评测与跨仿真器验证，拆解可复现的机器人系统管线。",
-      "reading_order": ["robot-chess-bench"],
+      "reading_order": ["robot-chess-bench", "lerobot"],
       "lanes": [],
       "milestones": [],
       "compare_fields": []
@@ -6241,6 +6241,29 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/robot-chess-bench.html",
       "tldr": "把棋力、机械臂速度、抓取可靠性和失误恢复放进同一枚物理棋钟：只有合法走子且实际按下按钮才结束回合并换取加时。主基线由棋类引擎、RGB-D 几何估计、TOPP 轨迹与闭环控制组成；仓库另附两条可选 PPO 残差策略训练管线，并提供 VLM / VLA 接入与跨物理引擎评测。",
       "tags": ["机器人基准", "MuJoCo", "SAPIEN", "RGB-D", "TOPP", "PPO", "VLM", "VLA", "源码精读", "第一性原理"]
+    },
+    {
+      "id": "lerobot",
+      "track": "robotics-systems",
+      "also": ["physical-intelligence"],
+      "kind": "paper",
+      "lane": "",
+      "title": "LeRobot：从零搭建示范到自主执行",
+      "full_title": "LeRobot: An Open-Source Library for End-to-End Robot Learning",
+      "authors": ["Remi Cadene", "Simon Aliberts", "Francesco Capuano", "Michel Aractingi", "Adil Zouitine", "Pepijn Kooijmans", "Jade Choghari", "Martino Russi", "Caroline Pascal", "Steven Palma", "Mustafa Shukor", "Jess Moss", "Alexander Soare", "Dana Aubakirova", "Quentin Lhoest", "Quentin Gallouédec", "Thomas Wolf"],
+      "org": "Hugging Face；University of Oxford",
+      "date": "2026-02",
+      "venue": "ICLR 2026",
+      "arxiv": "2602.22818",
+      "links": [
+        { "label": "论文", "url": "https://arxiv.org/abs/2602.22818" },
+        { "label": "官方源码（固定 commit）", "url": "https://github.com/huggingface/lerobot/tree/e7a398e1a91c0ff465f0ed907ca80631b4caf18c" },
+        { "label": "文档", "url": "https://huggingface.co/docs/lerobot/index" }
+      ],
+      "page": "papers/lerobot.html",
+      "reading": "papers/lerobot.html",
+      "tldr": "从 SO-101 遥操作采集 demonstrations 出发，逐行拆解 Parquet + MP4 数据格式、清洗与时间窗口、ACT/CVAE、PyTorch 训练、同步与异步部署，以及带 Wilson 区间的闭环评测，最后给出可执行的分阶段复建路线。",
+      "tags": ["机器人学习", "Behavior Cloning", "LeRobotDataset", "ACT", "CVAE", "异步推理", "LIBERO", "源码精读", "第一性原理"]
     }
   ],
   "edges": [

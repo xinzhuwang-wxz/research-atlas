@@ -907,6 +907,11 @@ window.ATLAS_METRICS = {
    "citations": 0,
    "influential": 0,
    "s2": "af5ff46cee2473d7e15005d99bb6fefc53883321"
+  },
+  "2602.22818": {
+   "citations": 188,
+   "influential": 15,
+   "s2": "928ef55cb5342d4d932a560b627772b1ecdf9185"
   }
  }
 };
