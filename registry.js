@@ -735,7 +735,7 @@ window.ATLAS_REGISTRY = {
       "status": "papers-only",
       "page": "index.html",
       "summary": "从任务规则、物理仿真、状态估计、规划控制和在线学习，到计时评测与跨仿真器验证，拆解可复现的机器人系统管线。",
-      "reading_order": ["robot-chess-bench", "lerobot"],
+      "reading_order": ["robot-chess-bench", "lerobot", "ruabench"],
       "lanes": [],
       "milestones": [],
       "compare_fields": []
@@ -6264,8 +6264,30 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/lerobot.html",
       "tldr": "从 SO-101 遥操作采集 demonstrations 出发，逐行拆解 Parquet + MP4 数据格式、清洗与时间窗口、ACT/CVAE、PyTorch 训练、同步与异步部署，以及带 Wilson 区间的闭环评测，最后给出可执行的分阶段复建路线。",
       "tags": ["机器人学习", "Behavior Cloning", "LeRobotDataset", "ACT", "CVAE", "异步推理", "LIBERO", "源码精读", "第一性原理"]
-    }
-  ],
+       {
+      "id": "ruabench",
+      "track": "robotics-systems",
+      "also": ["physical-intelligence", "world-evaluation"],
+      "kind": "paper",
+      "lane": "",
+      "title": "RUABench：实时动态机器人操作基准",
+      "full_title": "RUABench: A Real-Time Dynamic Manipulation Benchmark for Robot-Use Agents",
+      "authors": ["Peihong Wang", "Shengbang Liu", "Shengjie Ye", "Xingyu Liu", "Huanming Zhang", "Yuzhuo Miao", "Mingjie Wei", "Yixian Zhang", "RUABench Team"],
+      "org": "Tsinghua University; Striding AI; Infinigence AI; Sharpa; Tencent Robotics X; ZGCA; BUAA; BIT; NUS; NTU; HKU; PKU; SJTU; NJU; HIT; HUST; SYSU; SCU; SDU; BUPT 等 22 家机构",
+      "date": "2026-12",
+      "venue": "arXiv preprint",
+      "arxiv": "2612.25287",
+      "links": [
+        { "label": "论文", "url": "https://arxiv.org/abs/2612.25287" },
+        { "label": "项目主页", "url": "https://ruabench.github.io/" },
+        { "label": "官方源码（固定 commit）", "url": "https://github.com/RLinf/RUABench/tree/9c16f6705de67b7158529cf4c1173cfdc70cc189" },
+        { "label": "数据集与场景资产", "url": "https://huggingface.co/datasets/RLinf/RUABench" }
+      ],
+      "page": "papers/ruabench.html",
+      "reading": "papers/ruabench.html",
+      "tldr": "让物理世界在模型推理时继续运动，以实时因子、逐控制步时钟滞后和图像年龄检验动态操作。73 个配置覆盖四类本体与五种能力，并用固定源码拆解非阻塞桥接、动作队列、评分和并发仿真。",
+      "tags": ["机器人基准", "实时仿真", "动态操作", "Robot-Use Agent", "VLA", "Isaac Sim", "源码精读"]
+    }  ],
   "edges": [
     { "from": "jepa-foundations", "to": "i-jepa", "label": "构想首次落地：图像" },
     { "from": "i-jepa", "to": "v-jepa", "label": "空间 → 时空；L2 → L1" },

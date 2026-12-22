@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RUABench 精读：让机器人评测在模型思考时继续走钟</title>
+<meta name="description" content="逐节精读 RUABench v2：73 个动态操作配置、四种计时模式、实时仿真门控、非阻塞策略接口、并发优化与完整实验；沿固定源码恢复时钟、动作和评分调用链。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="robotics-systems" data-node="ruabench">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head">
+  <div class="kicker">论文精读 · 机器人系统与基准 · arXiv 2026</div>
+  <h1>让机器人评测在模型思考时继续走钟</h1>
+  <p class="en-title">RUABench: A Real-Time Dynamic Manipulation Benchmark for Robot-Use Agents</p>
+  <div class="paper-authors">Peihong Wang<sup>8,10,*</sup>, Shengbang Liu<sup>1,2,*</sup>, Shengjie Ye<sup>1,20,*</sup>, Xingyu Liu<sup>9,*</sup>, Huanming Zhang<sup>1,*</sup>, Yuzhuo Miao<sup>8,17,*</sup>, Mingjie Wei<sup>4,8,17,*</sup>, Yixian Zhang<sup>1,2,*</sup>，RUABench Team</div>
+  <div class="paper-affil"><sup>1</sup>THU　<sup>2</sup>Striding AI　<sup>3</sup>Infinigence AI　<sup>4</sup>Sharpa　<sup>5</sup>Tencent Robotics X　<sup>6</sup>Xspark AI　<sup>7</sup>CAICT　<sup>8</sup>ZGCA　<sup>9</sup>BUAA　<sup>10</sup>BIT　<sup>11</sup>NUS　<sup>12</sup>NTU　<sup>13</sup>HKU　<sup>14</sup>PKU　<sup>15</sup>SJTU　<sup>16</sup>NJU　<sup>17</sup>HIT　<sup>18</sup>HUST　<sup>19</sup>SYSU　<sup>20</sup>SCU　<sup>21</sup>SDU　<sup>22</sup>BUPT；<sup>*</sup>共同核心贡献，按技术域字母序。</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://arxiv.org/abs/2612.25287" target="_blank" rel="noopener">arXiv 2612.25287 ↗</a>
+    <a class="pill" href="https://ruabench.github.io/" target="_blank" rel="noopener">项目与演示 ↗</a>
+    <a class="pill" href="https://github.com/RLinf/RUABench/tree/9c16f6705de67b7158529cf4c1173cfdc70cc189" target="_blank" rel="noopener">固定源码 9c16f67 ↗</a>
+    <a class="pill" href="https://huggingface.co/datasets/RLinf/RUABench" target="_blank" rel="noopener">数据集 ↗</a>
+  </div>
+  <div class="paper-stats" data-stats>
+    <div><b>v2 / 9c16f67</b><span>论文 / 源码核验版本（2026-12-23）</span></div>
+    <div><b>73 × 15</b><span>配置 × 冻结布局</span></div>
+  </div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">本页依据 2026-12-20 的 arXiv v2，覆盖正文与附录 A–F。官方实现核验固定在 <code>9c16f6705de67b7158529cf4c1173cfdc70cc189</code>（main，Apache-2.0），阅读范围为配置、入口、时钟、实时循环、交互桥接、VLA 适配和评分；未下载场景资产，也未在 Isaac Sim / GPU 上重跑。标“推算”的数字由本页计算。</p>
+<div id="notes-body">
+
+<section class="note">
+<h3 id="n-0">0 导读：迟到为什么等价于做错</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>机器人模型已经会在静态桌面上完成抓取，为什么还要另做一套基准？因为传统评测在等待模型输出时把场景冻结了，于是“答案正确但晚了三秒”与“答案正确且及时”得到同一分数。RUABench 首先修改的是这条计时规则。</div>
+<div class="note-pre"><b>先补一点背景：开环回放与闭环控制。</b><p>开环回放先拍一张图，再执行整段动作，途中不重新观察；闭环控制则反复读取最新状态并修正动作。传送带上的包裹持续移动，所以基于旧坐标的整段抓取即使运动学合法，也可能在到达时抓空。闭环频率、每次推理延迟和动作持续时间共同决定旧信息会造成多大误差。</p></div>
+<p>RUABench 把这条误差变成可测的任务后果。它让 200 Hz 物理和 20 Hz 视觉在在线推理期间继续前进，并用实时因子 \(\rho=\Delta t_{\rm sim}/\Delta t_{\rm wall}\) 改变世界的走钟速度。官方例子中，传送带速度为 2.2 cm/s；一次 2 秒推理在 \(\rho=1\) 时让包裹走 4.4 cm，在 \(\rho=1/4\) 时走 1.1 cm，在 Offline 时走 0 cm。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/overview.png" alt="RUABench 总览：任务、能力、连续时钟、四种模式、榜单与开源组件" fetchpriority="high"></div><figcaption><b>原文图 1。怎么看：</b>上半部分是三类场景与五种能力，中部左侧是“推理时物理仍前进”，右侧是四种时钟；下半部分是四种本体和榜单。先沿中间的数据流读，再看任务覆盖面：本文的核心不是多了一批任务，而是任务、计时和统一接口被接成同一个闭环。<a href="https://arxiv.org/html/2612.25287v2#S1.F1" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>读完本页，你应该能重建 \(W'\)、时钟滞后 \(L\) 和 AT‑Score，能沿 <code>python -m ruabench</code> 追到物理循环与动作队列，也能判断榜单中“更强推理”“更快控制”和“更广泛化”分别在什么条件下成立。</p>
+<div class="note-warn"><b>读的时候容易误解的地方：</b>“实时”描述的是评测时钟与仿真执行，不表示这些云端模型或政策已经具备实机部署能力。论文结论来自仿真，作者把实机与分层双系统评测列为后续方向。</div>
+<p class="note-links"><a href="https://arxiv.org/abs/2612.25287v2" target="_blank" rel="noopener">英文原文摘要与 v2 信息 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-1">1 引言：把决策延迟从效率指标变成任务条件</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>已有动态任务和延迟回放为何还不足？因为回放通常在阻塞查询结束后一次性快进，既不能在推理中途重新感知，也不能取消正在执行的动作。作者由此把问题拆成任务协议和系统实现两层。</div>
+<div class="note-pre"><b>先补一点背景：机器人使用智能体（RUA）与端到端政策。</b><p>RUA 让通用多模态模型通过代码或工具调用来观察、规划并操纵机器人，优势是零样本语义推理。VLA / WAM 政策则把视觉和语言直接映射成动作块，优势是本地、高频、无需多轮工具编排。二者不能只比任务成功率，因为它们在时间轴上的工作方式不同。</p></div>
+<p>系统层有三道约束。第一，仿真器自身卡顿会伪装成模型反应慢，所以要逐步监控时钟和图像新鲜度。第二，在线一集的墙钟时间不能压缩，所以完整评测要靠单 GPU 并发缩短总工期。第三，秒级 RUA 与 20 Hz 政策必须收到同一类公开观测，并由不阻塞物理的桥接层接入。</p>
+<p>作者的贡献恰好对应这三点：73 个配置和四种时钟规定“测什么”，200 Hz / 20 Hz 解耦和三类优化保证“走得动”，非阻塞桥与 17 个 <code>robo</code> 原语规定“怎样公平接入”。实验则用来回答“谁在哪里失效”。</p>
+<div class="note-warn"><b>边界：</b>持续时钟比延迟回放多保留的是中途感知、抢占与异步执行的可能性。被测 RUA 基线本身仍是同步 observe–think–act，所以论文测量的是这套基线的时间瓶颈，并未证明所有异步智能体都会同样退化。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S1" target="_blank" rel="noopener">英文原文 §1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-2">2 相关工作：三种计时协议到底差在哪里</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>静态基准、动态但暂停的基准、延迟回放和 RUABench 的连续时钟，各自让哪些行为可见？作者用 Table 1 把任务覆盖与计时协议分开比较，避免把“场景会动”误当成“推理时也会动”。</div>
+<div class="note-pre"><b>先补一点背景：动作块（action chunk）。</b><p>动作块是一次模型查询返回的连续 \(H\) 步目标。若控制频率为 20 Hz，\(H=50\) 就覆盖 2.5 秒仿真时间。块越长，查询次数越少且动作更连贯，但视觉修正也越稀疏；这不是单纯的吞吐优化。</p></div>
+<p>静态套件主要比较技能、组合与域随机化，却在模型查询时停表。VLALagBench、LIBERO-Dynamic 与 RoboClock 推进到延迟回放，可以估计迟到代价，却仍无法呈现阻塞期间的中间观测与实时取消。RUABench 在此基础上把 RUA 与端到端政策同时放进四种本体、组合任务和连续时钟中。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="评测协议比较"><table class="compare rows"><thead><tr><th>协议</th><th>模型思考时</th><th>能看见的中间过程</th><th>主要遗漏</th></tr></thead><tbody>
+<tr><td>静态 / 暂停时钟</td><td>物理完全暂停</td><td>无</td><td>推理延迟及其物理后果</td></tr>
+<tr><td>延迟回放</td><td>先暂停，返回后快进</td><td>通常无中途重观察或取消</td><td>真实并发、异步闭环与长任务工具调用</td></tr>
+<tr><td>RUABench 在线</td><td>按 \(\rho\) 连续推进</td><td>可以观测、排队、等待、在实现允许时抢占</td><td>仍是仿真；同步基线没有利用全部异步可能性</td></tr>
+</tbody></table></div>
+<div class="note-warn"><b>口径提醒：</b>Table 1 的任务数沿用各基准自己的报告单位，不能直接解释为相同难度下的样本量比较。“支持实时”也只是协议维度，不自动推出物理保真度更高。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S2" target="_blank" rel="noopener">英文原文 §2 与 Table 1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-3">3.1 任务总览：73 个配置怎样拆出五种能力</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果所有任务都只给一个总分，我们怎样知道模型败在识别、精度、预测、反应还是长程组合？RUABench 给每个配置一个主能力标签和若干副标签，使“主要瓶颈”与“同时需要的能力”可以分别统计。</div>
+<div class="note-pre"><b>先补一点背景：工作流与配置。</b><p>工作流描述任务语义和动态过程，配置则是工作流在特定本体上的实例。8 个共享工作流分别落到单臂夹爪、单臂灵巧手和双臂夹爪，所以 57 个独特工作流形成 73 个配置。跨本体比较必须使用共享子集，不能把平台专用任务混入后把任务差异算成本体差异。</p></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="能力与本体数量"><table class="compare"><thead><tr><th>维度</th><th>分组与数量</th><th>典型失败</th></tr></thead><tbody>
+<tr><td>能力</td><td>目标选择 18、精确执行 15、运动预测 11、反应控制 21、长程规划 8</td><td>目标改单、接触失稳、错过拦截、过程过量、阶段状态丢失</td></tr>
+<tr><td>本体</td><td>单臂夹爪 42、单臂灵巧手 8、双臂夹爪 18、双臂灵巧手 5</td><td>自由度增加后，预成形、滑移恢复与双臂同步成为新瓶颈</td></tr>
+<tr><td>技能</td><td>单臂夹爪 18、双臂夹爪 10、灵巧手 8，共 36 类</td><td>同一“抓取”在平行夹爪与多指手上不是同一控制问题</td></tr>
+</tbody></table></div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/task.png" alt="73 个任务配置按五种主能力分组" loading="lazy"></div><figcaption><b>原文图 2。怎么看：</b>颜色表示主能力，A / C 区分原子与组合任务，手臂图标区分本体。它不是任务难度排序；应读作覆盖矩阵，并与图 8 的分能力得分对照。<a href="https://arxiv.org/html/2612.25287v2#S3.F2" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/asset.png" alt="四种机器人、交互资产和家庭物流实验室场景" loading="lazy"></div><figcaption><b>原文图 3。怎么看：</b>左上是四种本体，左下区分刚体、铰接机构、主动装置与连续过程设备，右侧是可替换视觉房间。房间外观与任务语义分离，因此同一物流工作流也能在 Home 或 Laboratory 背景中评测。<a href="https://arxiv.org/html/2612.25287v2#S3.F3" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/skill.png" alt="按本体分组的 36 种操作技能" loading="lazy"></div><figcaption><b>原文图 4。怎么看：</b>18 + 10 + 8 = 36 是技能类别数，不是任务数。看每类本体新增了什么动作约束，例如双臂的交接与同步、灵巧手的扭转和手内调整。<a href="https://arxiv.org/html/2612.25287v2#S3.F4" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<div class="note-warn"><b>口径提醒：</b>主能力用于汇总，副能力用于说明任务组合。一个长程任务一定带其他能力副标签，所以长程低分不能解释为纯粹的“语言规划能力”不足。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S3.SS1" target="_blank" rel="noopener">英文原文 §3.1 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-4">3.2 任务设计：组合时不重置，动态过程不等待</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>“会每个原子技能”为什么仍可能不会组合任务？因为组合段之间不重置物体和时间，前一阶段留下的温度、位置、剩余窗口和错误都会成为后一阶段的初始条件。</div>
+<div class="note-pre"><b>先补一点背景：状态传播。</b><p>若阶段 \(k\) 的末状态为 \(s_k\)，普通独立评测会从标准 \(s_0\) 开始下一阶段，组合评测则令 \(s_{k+1}\) 同时包含动作结果和经过的时间。因而一个仍可恢复的小偏差会在后续阶段被放大，终点分数也不能靠回滚前半段获得。</p></div>
+<p>32 个单臂原子任务既是独立测试，也是组合材料。10 个 held-out 组合任务只重排已见技能，却在同一 episode 中串联，例如 Fetch and Serve Steak 把取冷餐与煎牛排连成 10 步。跨本体部分选取 8 个共享工作流，在三种本体上新增 16 个配置；最后再加入 10 个双臂夹爪和 5 个双臂灵巧手专用任务，总数为 \(32+10+16+10+5=73\)。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/task-design.png" alt="组合任务、跨本体对照和三类时间动态" loading="lazy"></div><figcaption><b>原文图 5。怎么看：</b>顶部看“无重置”的阶段连接，左下看同一动态在不同本体上的执行差异，右下把动态归为物体运动、过程演化与目标更新。图中 8.7、6.6、6.2°C 是 Fetch Iced Drink 的示例峰值，反映完成策略与速度差异，不是所有本体的平均性能。<a href="https://arxiv.org/html/2612.25287v2#S3.F5" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>动态过程还有双向窗口：太早会违反前置条件，太晚会错过目标。关闭滴定阀后，已经入杯的试剂仍继续混合，所以系统必须提前关阀，而不能等画面恰好变绿才行动。内部化学进度与未来改单时间只给评测器，模型只能从颜色、液位、仪表等公开视觉线索推断。</p>
+<div class="note-warn"><b>边界：</b>过程演化使用任务特定的解析模型，刚体和关节使用 PhysX。液体的体积、浓度和温度不是完整流体求解；因此这些任务检验的是可见过程反馈与时间控制，不应被读作通用化学或流体仿真精度验证。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S3.SS2" target="_blank" rel="noopener">英文原文 §3.2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-5">3.3 四种计时模式：亲手算清剩余动作窗口</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>同一段模型延迟在不同模式下究竟消耗多少物理时间？式 (1) 把相机传输、模型思考和剩余动作窗口连成一个可验算的不等式，而域随机化只改变外观，不改变这条时间约束。</div>
+<div class="note-pre"><b>先补一点背景：实时因子 \(\rho\)。</b><p>\(\rho\) 的单位是“仿真秒 / 墙钟秒”。\(\rho=1/4\) 表示现实过 4 秒，仿真只过 1 秒；所以慢模式给决策的墙钟预算更长，但执行器的速度、传送带速度和任务截止时间在仿真时间里保持不变。</p></div>
+<p>设拍照时还剩 \(W\) 个仿真秒，图像经过 \(A\) 个墙钟秒交付，模型再用 \(\tau\) 个墙钟秒提交动作。两段时间里世界都前进，所以式 (1) 为：</p>
+<div class="formula">$$W'=\max\bigl(0,W-\rho(A+\tau)\bigr),\qquad W'>0\iff A+\tau<\frac{W}{\rho}.$$</div>
+<p><b>推导：</b>墙钟总延迟为 \(A+\tau\)，乘以“每秒墙钟对应 \(\rho\) 秒仿真”就得到消耗量 \(\rho(A+\tau)\)。剩余量不能为负，所以取与 0 的最大值。令未截断的 \(W-\rho(A+\tau)>0\)，两边除以正数 \(\rho\) 即得右侧不等式。离线模式相当于推理期间取 \(\rho=0\)，但执行期间仍正常走钟。</p>
+<p><b>算例：</b>取 \(W=3\) s、\(A=0.1\) s、\(\tau=0.4\) s。在 Online-Medium 中，消耗 \(0.25\times0.5=0.125\) s，剩余 2.875 s；在 Real-Time 中消耗 0.5 s，剩余 2.5 s。反过来，若只剩 \(W=0.4\) s，Medium 的墙钟反应预算是 \(0.4/0.25=1.6\) s，Real-Time 只有 0.4 s。论文的 400 ms 推理分别消耗 Slow / Medium / Real-Time 的 50 / 100 / 400 ms 动作窗口。</p>
+<div class="dia"><div class="dia-title">同一仿真控制步对应的墙钟预算（推算）</div><div class="dia-row"><span class="lbl">50 ms 仿真</span><div class="dia-track"><span class="dia-seg kv" style="flex:8">Slow：400 ms</span><span class="dia-seg w" style="flex:4">Medium：200 ms</span><span class="dia-seg res" style="flex:1">实时：50 ms</span></div></div><div class="dia-note">每个 200 Hz 物理步为 5 ms，10 个物理步合成一个 20 Hz 控制步；在线墙钟预算为 \(50/\rho\) ms。</div></div>
+<p>域随机化使用固定种子改变纹理、干扰物和 Home / Warehouse / Laboratory 背景，保持碰撞几何、任务装置与截止时间不变。每配置 15 个冻结布局，三种背景各 5 个，因此形成 \(73\times15=1095\) 个实例。</p>
+<div class="note-warn"><b>公式边界：</b>式 (1) 只算到命令提交，未把后续执行时长写进 \(W'\)。作者也明确提醒机器人仍须在窗口关闭前完成物理动作；所以满足 \(A+\tau<W/\rho\) 只是“还来得及开始”，不是成功保证。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S3.SS3" target="_blank" rel="noopener">英文原文 §3.3 与式 (1) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-6">4.1 实时执行协议：平均 RTF 合格也可能抓空</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>怎样证明低分来自模型慢，而不是仿真器恰好卡住？RUABench 在初始化后启动 episode 时钟，并在每个控制步检查仿真钟落后和图像年龄；超过门限的 rollout 记为基础设施无效，不计作普通任务失败。</div>
+<div class="note-pre"><b>先补一点背景：墙钟、仿真钟与图像年龄。</b><p>墙钟来自真实计算机，仿真钟来自完成的物理步。图像年龄则是从物理快照到图像送达策略的墙钟延迟。一个系统可以总平均速度正确，却在关键抓取瞬间停顿，因此需要局部峰值和持续超时，而不只是整集平均 RTF。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/execution-protocols.png" alt="串行、延迟回放与连续并发执行协议比较" loading="lazy"></div><figcaption><b>原文图 6。怎么看：</b>横向比较三条时间轴，重点看模型推理区间是否仍有物理帧和相机帧。连续协议允许在推理期间观察中间变化，前两种协议则把这段时间折叠掉。<a href="https://arxiv.org/html/2612.25287v2#S4.F6" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<div class="formula">$$L=t_{\rm wall}-\frac{t_{\rm sim}}{\rho},\qquad A=t_{\rm del}-t_{\rm cap},\qquad \max(L,A)<\delta\left(\frac1\rho+1\right),\quad \delta=250\ \mathrm{ms}.$$</div>
+<p><b>推导与代入：</b>理想情况下，仿真累计 \(t_{\rm sim}\) 应耗墙钟 \(t_{\rm sim}/\rho\)，所以实际墙钟减去它就是落后量 \(L\)。\(\rho=1\) 时上限为 \(250(1+1)=500\) ms；\(\rho=1/4\) 时为 \(250(4+1)=1250\) ms；\(\rho=1/8\) 时为 \(250(8+1)=2250\) ms。Real-Time 还要求持续平均 \(L<250\) ms。</p>
+<p>启动阶段先让物体静止、预热渲染与规划、确认政策就绪，因此 CUDA 初始化和首次着色不会吃掉任务窗口。正式 GPT‑6.2 Astra 单臂 Real-Time 的 630 集均一次通过，RTF 中位数 1.0002，峰值 \(L=244\) ms，低于 500 ms 峰值限制。</p>
+<div class="code-title">源码：计时信号同时检查硬峰值与持续超时 · runner/rollout.py:44–62</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="计时门控源码"><code><span class="src-line"><span class="ln" aria-hidden="true">44</span>    def check(self, value_s, now_s):</span><span class="src-line"><span class="ln" aria-hidden="true">45</span>        self.peak_s = max(self.peak_s, value_s)</span><span class="src-line"><span class="ln" aria-hidden="true">46</span>        if value_s &lt;= self.warning_s:</span><span class="src-line"><span class="ln" aria-hidden="true">47</span>            if self.started_s is not None:</span><span class="src-line"><span class="ln" aria-hidden="true">48</span>                self._end(now_s, "recovered")</span><span class="src-line"><span class="ln" aria-hidden="true">49</span>            return</span><span class="src-line"><span class="ln" aria-hidden="true">50</span>        if self.started_s is None:</span><span class="src-line"><span class="ln" aria-hidden="true">51</span>            self.started_s = now_s</span><span class="src-line"><span class="ln" aria-hidden="true">52</span>            self.intervals.append({"started_s": now_s, "peak_s": value_s})</span><span class="src-line"><span class="ln" aria-hidden="true">53</span>        else:</span><span class="src-line"><span class="ln" aria-hidden="true">54</span>            interval = self.intervals[-1]</span><span class="src-line"><span class="ln" aria-hidden="true">55</span>            interval["peak_s"] = max(interval["peak_s"], value_s)</span><span class="src-line"><span class="ln" aria-hidden="true">56</span>        if value_s &gt; self.hard_s:</span><span class="src-line"><span class="ln" aria-hidden="true">57</span>            self._end(now_s, "hard_limit")</span><span class="src-line"><span class="ln" aria-hidden="true">58</span>            raise RealtimeOverrun(self.reason, value_s, self.hard_s)</span><span class="src-line"><span class="ln" aria-hidden="true">59</span>        if self.remaining_grace_s(now_s) &lt;= 0:</span><span class="src-line"><span class="ln" aria-hidden="true">60</span>            duration_s = now_s - self.started_s</span><span class="src-line"><span class="ln" aria-hidden="true">61</span>            self._end(now_s, "sustained_overrun")</span><span class="src-line"><span class="ln" aria-hidden="true">62</span>            raise RealtimeOverrun(self.reason, duration_s, self.grace_s)</span></code></pre>
+<p><a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/rollout.py#L44-L62" target="_blank" rel="noopener">固定源码 ↗</a>。第 45 行保留峰值；46–49 行在恢复到软门限以内时结束事件；56–58 行对超硬门限立即抛错；59–62 行处理一直未恢复的持续超时。<code>RealtimeGuard</code> 把同一逻辑分别用于 <code>clock</code> 和 <code>image</code>，所以两种延迟不会被平均在一起。</p>
+<div class="note-warn"><b>实现口径：</b>基础配置 <code>max_lag_s=0.25</code>、<code>realtime_overrun_grace_s=0.25</code>，图像年龄预算由 <code>SimulationClock.image_age_budget_s</code> 按时间尺度计算。论文式 (2) 给出的是正式协议上限；复现时应核对 <code>resolved.yaml</code>，不能只读构造函数的默认值。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S4.SS1" target="_blank" rel="noopener">英文原文 §4.1 与式 (2) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-7">4.2 单 GPU 并发：把会互相阻塞的三条流水线拆开</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>为什么把多个环境直接放到一块 GPU 上反而无法实时？因为 200 Hz 接触物理、20 Hz 光线追踪与突发式 cuRobo 规划争抢不同资源，串行循环会让一次重规划同时冻结世界和相机。</div>
+<div class="note-pre"><b>先补一点背景：有界队列与背压。</b><p>队列让生产者与消费者按不同频率工作，但无限队列会积累越来越旧的图像。RUABench 使用有界队列和两帧缓冲，把规划延迟限制在返回轨迹上；若渲染仍来不及，计时门控会把 rollout 判无效，而不是悄悄用过期图像评分。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/infra.png" alt="RUABench 实时运行时、非阻塞桥、统一策略接口与三类优化" loading="lazy"></div><figcaption><b>原文图 7。怎么看：</b>(a) 看 200 Hz 物理与 20 Hz 渲染 / 规划队列，(b) 看公开接口和私有评测器的隔离，(c) 看 RUA 与 VLA / WAM 汇合，(d)–(g) 看三类优化前后延迟。788→29 ms 是代表性 Sear Steak 轨迹的峰值改善，不是所有任务的固定收益。<a href="https://arxiv.org/html/2612.25287v2#S4.F7" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>Class I 用不超过 20 ms 的规划切片、渲染优先、错开渲染相位和异步编码处理 GPU 尖峰；Class II 批量读取状态、融合多关节控制并只发送变化的视觉属性；Class III 让装饰物退出碰撞、被动杂物休眠，同时保留操作目标的高精度接触。对应代表数字分别是峰值图像年龄降 85%、步骤时间降 63%、物理时间降 93%。</p>
+<p>保真度不是一句“保持不变”。附录 B.4 报告，630 集里 395 集保留完整物理参数，235 集使用经专家轨迹验证的 Class III 覆盖；五个接触密集任务发现滑移或折盖异常后，所有有损捷径均被撤回。200 Hz 接触与外力事件会锁存到下一次 20 Hz 评分，防止短接触漏计。</p>
+<div class="code-title">源码：物理迭代中的接收、控制、物理步、评分与渲染提交 · runner/rollout.py:673–748（选段）</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="实时物理循环源码"><code><span class="src-line"><span class="ln" aria-hidden="true">673</span>            now = env.steps * dt</span><span class="src-line"><span class="ln" aria-hidden="true">674</span>            started = time.perf_counter() if profiled else 0.0</span><span class="src-line"><span class="ln" aria-hidden="true">675</span>            env.receive()</span><span class="src-line"><span class="ln" aria-hidden="true">676</span>            if offline:</span><span class="src-line"><span class="ln" aria-hidden="true">677</span>                env._wait_offline_inputs()</span><span class="src-line"><span class="ln" aria-hidden="true">681</span>            waited = True</span><span class="src-line"><span class="ln" aria-hidden="true">682</span>            if not offline:</span><span class="src-line"><span class="ln" aria-hidden="true">683</span>                waited = env._wait_for_control(env.clock.deadline_for(now))</span><span class="src-line"><span class="ln" aria-hidden="true">709</span>            started = time.perf_counter() if profiled else 0.0</span><span class="src-line"><span class="ln" aria-hidden="true">710</span>            for slot in env.slots:</span><span class="src-line"><span class="ln" aria-hidden="true">711</span>                if slot.active:</span><span class="src-line"><span class="ln" aria-hidden="true">712</span>                    if slot.actions and (slot.actions.started or slot.actions.chunks):</span><span class="src-line"><span class="ln" aria-hidden="true">715</span>                        if env.steps % control == 0:</span><span class="src-line"><span class="ln" aria-hidden="true">716</span>                            slot.actions.update(slot.world_state, control_boundary=True)</span><span class="src-line"><span class="ln" aria-hidden="true">717</span>                        else:</span><span class="src-line"><span class="ln" aria-hidden="true">718</span>                            slot.actions._prepare(slot.world_state)</span><span class="src-line"><span class="ln" aria-hidden="true">736</span>            if substeps &gt; 1:</span><span class="src-line"><span class="ln" aria-hidden="true">737</span>                env._update_controls(dt * substeps, physics_dt=dt, substeps=substeps)</span><span class="src-line"><span class="ln" aria-hidden="true">738</span>            else:</span><span class="src-line"><span class="ln" aria-hidden="true">739</span>                env._update_controls(dt)</span><span class="src-line"><span class="ln" aria-hidden="true">745</span>            if substeps &gt; 1:</span><span class="src-line"><span class="ln" aria-hidden="true">746</span>                env._step_physics(dt, substeps=substeps)</span><span class="src-line"><span class="ln" aria-hidden="true">747</span>            else:</span><span class="src-line"><span class="ln" aria-hidden="true">748</span>                env._step_physics(dt)</span></code></pre>
+<p><a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/rollout.py#L673-L748" target="_blank" rel="noopener">固定源码 ↗</a>。在线分支只等待到本步的目标墙钟，不等待模型回答；<code>receive()</code> 执行有界的桥接服务。动作队列先在控制边界更新，再由控制器生成 200 Hz 目标，最后推进 PhysX。760–801 行读取真实任务谓词并结束状态，805–829 行才提交 20 Hz 渲染；873–880 行计算并检查本步 <code>lag_s</code>。这条顺序对应原图 7 的“非阻塞”，不是另起的概念图。</p>
+<div class="note-warn"><b>证据边界：</b>96% 来自一条代表轨迹，4 worker 的全套覆盖另有失败。RTX PRO 6000 为 71/73，RTX 4090 为 62/73；正式 24 GB 榜单因此采用一 GPU 一环境。并发数字不能拿来替代正式榜单的硬件口径。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S4.SS2" target="_blank" rel="noopener">英文原文 §4.2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-8">4.3 统一接口：非阻塞的是仿真，模型自己的循环仍可能同步</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>秒级智能体和高频政策如何共享同一个物理世界？接口只交换带时间戳的公开观测与动作，客户端思考时机器人继续旧轨迹或保持当前位姿；同时，评测器保留真值状态用于客观评分。</div>
+<div class="note-pre"><b>先补一点背景：公开观测与特权状态。</b><p>公开观测是实机也能获得的 RGB-D、相机内外参、关节状态、末端位姿和指令。物体精确位姿、接触力、内部化学变量、子任务标志和未来改单属于仿真真值，只供评分或专家验证。共享运动规划器也只看机器人运动学和静态桌面，避免从后台偷看目标。</p></div>
+<p>真实入口为 <code>python -m ruabench</code> → <code>runner.cli.main</code> → 参数与 YAML 合并 → <code>SimulationSession.run_environment</code> → 有模型工厂时 <code>run_policy</code> → <code>RolloutRunner.run</code>。发布配置为 Isaac Sim 5.1.0、Isaac Lab 2.3.2、200 Hz 物理、20 Hz 控制和相机；Panda / ARX5 / FR3 的动作维度分别是 8 / 14 / 29。</p>
+<div class="code-title">源码：统一观测、双时间戳与动作形状检查 · runner/vla_adapter.py:72–115</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="VLA 适配器源码"><code><span class="src-line"><span class="ln" aria-hidden="true">72</span>    def __call__(self, request):</span><span class="src-line"><span class="ln" aria-hidden="true">73</span>        robots = request["robots"]</span><span class="src-line"><span class="ln" aria-hidden="true">74</span>        images = {</span><span class="src-line"><span class="ln" aria-hidden="true">75</span>            name: np.asarray(image)[..., :3].copy() for name, image in request["frames"].items()</span><span class="src-line"><span class="ln" aria-hidden="true">76</span>        }</span><span class="src-line"><span class="ln" aria-hidden="true">77</span>        observation = {</span><span class="src-line"><span class="ln" aria-hidden="true">78</span>            "instruction": request["instruction"],</span><span class="src-line"><span class="ln" aria-hidden="true">79</span>            "task_description": request.get("task_description", request["instruction"]),</span><span class="src-line"><span class="ln" aria-hidden="true">80</span>            "images": images,</span><span class="src-line"><span class="ln" aria-hidden="true">81</span>            "robots": robots,</span><span class="src-line"><span class="ln" aria-hidden="true">82</span>            "state_sim_time_s": request["sim_time_s"],</span><span class="src-line"><span class="ln" aria-hidden="true">83</span>            "image_sim_time_s": request["captured_sim_time_s"],</span><span class="src-line"><span class="ln" aria-hidden="true">84</span>        }</span><span class="src-line"><span class="ln" aria-hidden="true">98</span>        prediction = self.model.predict(observation)</span><span class="src-line"><span class="ln" aria-hidden="true">99</span>        if is_policy_finish(prediction):</span><span class="src-line"><span class="ln" aria-hidden="true">100</span>            return {"finish": True}</span><span class="src-line"><span class="ln" aria-hidden="true">101</span>        if isinstance(prediction, dict):</span><span class="src-line"><span class="ln" aria-hidden="true">102</span>            if not prediction:</span><span class="src-line"><span class="ln" aria-hidden="true">103</span>                raise ValueError("policy must return actions for at least one configured arm")</span><span class="src-line"><span class="ln" aria-hidden="true">108</span>                result[name] = self._encode_arm_actions(</span><span class="src-line"><span class="ln" aria-hidden="true">109</span>                    name, robots[name], rows, request["control_hz"]</span><span class="src-line"><span class="ln" aria-hidden="true">110</span>                )</span><span class="src-line"><span class="ln" aria-hidden="true">111</span>            return {"arms": result}</span><span class="src-line"><span class="ln" aria-hidden="true">112</span>        if len(robots) &gt; 1:</span><span class="src-line"><span class="ln" aria-hidden="true">113</span>            raise ValueError("dual-arm policy returns a mapping from arm_id to action rows")</span><span class="src-line"><span class="ln" aria-hidden="true">114</span>        ((only_id, only_arm),) = robots.items()</span><span class="src-line"><span class="ln" aria-hidden="true">115</span>        return self._encode_arm_actions(only_id, only_arm, prediction, request["control_hz"])</span></code></pre>
+<p><a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/vla_adapter.py#L72-L115" target="_blank" rel="noopener">固定源码 ↗</a>。观测把“机器人当前状态时间”与“图像捕获时间”分开，模型因此可以显式补偿旧帧。第 35–48 行要求有限二维数组 \([H,D]\)，每行再由 50–66 行变成带 \(1/f\) 持续时间的 <code>RobotAction</code>。以 Panda 的 \(H=50,D=8\) 为例，输出覆盖 \(50/20=2.5\) s；FR3 实际只执行 \(H=8,D=29\) 的 0.4 s。</p>
+<div class="code-title">源码：交互请求只入队，路径规划异步轮询 · runner/interactive.py:634–667 与 719–768（选段）</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="非阻塞动作服务源码"><code><span class="src-line"><span class="ln" aria-hidden="true">634</span>                    if request.method == "plan_path":</span><span class="src-line"><span class="ln" aria-hidden="true">650</span>                        if metadata.get("arms"):</span><span class="src-line"><span class="ln" aria-hidden="true">651</span>                            self.path_planner.submit(</span><span class="src-line"><span class="ln" aria-hidden="true">652</span>                                self.sequence, payload, plan_state, arm_id=arm_id</span><span class="src-line"><span class="ln" aria-hidden="true">653</span>                            )</span><span class="src-line"><span class="ln" aria-hidden="true">656</span>                        self.sequence += 1</span><span class="src-line"><span class="ln" aria-hidden="true">657</span>                        self.planning_started = time.monotonic()</span><span class="src-line"><span class="ln" aria-hidden="true">658</span>                        self.pending = request</span><span class="src-line"><span class="ln" aria-hidden="true">659</span>                        run.event(</span><span class="src-line"><span class="ln" aria-hidden="true">660</span>                            slot,</span><span class="src-line"><span class="ln" aria-hidden="true">661</span>                            type="interactive_path_submitted",</span><span class="src-line"><span class="ln" aria-hidden="true">667</span>                        continue</span><span class="src-line"><span class="ln" aria-hidden="true">719</span>                    key = f"interactive:{self.sequence}"</span><span class="src-line"><span class="ln" aria-hidden="true">720</span>                    action_payload = {</span><span class="src-line"><span class="ln" aria-hidden="true">734</span>                            slot.actions.accept_chunk(</span><span class="src-line"><span class="ln" aria-hidden="true">735</span>                                action_payload,</span><span class="src-line"><span class="ln" aria-hidden="true">736</span>                                slot.world_state,</span><span class="src-line"><span class="ln" aria-hidden="true">737</span>                                chunk_id=key,</span><span class="src-line"><span class="ln" aria-hidden="true">738</span>                                validate_motion=check,</span><span class="src-line"><span class="ln" aria-hidden="true">739</span>                            )</span><span class="src-line"><span class="ln" aria-hidden="true">755</span>                    else:</span><span class="src-line"><span class="ln" aria-hidden="true">756</span>                        slot.actions.accept_chunk(action_payload, slot.world_state, chunk_id=key)</span><span class="src-line"><span class="ln" aria-hidden="true">760</span>                    self.sequence += 1</span><span class="src-line"><span class="ln" aria-hidden="true">761</span>                    self.pending = request</span><span class="src-line"><span class="ln" aria-hidden="true">762</span>                    run.event(</span><span class="src-line"><span class="ln" aria-hidden="true">763</span>                        slot,</span><span class="src-line"><span class="ln" aria-hidden="true">764</span>                        type="interactive_action_submitted",</span><span class="src-line"><span class="ln" aria-hidden="true">765</span>                        command_id=key,</span><span class="src-line"><span class="ln" aria-hidden="true">766</span>                        observed_sim_time_s=request.payload.get("observed_sim_time_s"),</span><span class="src-line"><span class="ln" aria-hidden="true">767</span>                        sim_time_s=slot.state["sim_time_s"],</span><span class="src-line"><span class="ln" aria-hidden="true">768</span>                    )</span></code></pre>
+<p><a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/interactive.py#L634-L667" target="_blank" rel="noopener">规划段 ↗</a> · <a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/interactive.py#L719-L768" target="_blank" rel="noopener">动作段 ↗</a>。<code>submit</code> 后只保存 <code>pending</code>，下一次物理循环在 531–560 行 <code>poll()</code> 规划结果；110 秒规划超时属于基础设施错误。动作经 <code>accept_chunk</code> 进入队列，事件同时记录观测时间和提交时间，供式 (1) 的 \(A+\tau\) 归因。每个客户端的动作请求会等待自身结果，但物理 owner 不等待它。</p>
+<p>17 个原语覆盖观察、深度反投影、单臂 / 双臂运动、夹爪或 22 自由度手、显式等待与结束。队列最多两个动作块、每块最多 256 步；耗尽后保持最后测量关节位姿。客户端 <code>finish</code> 只停止动作源，最终成败仍由物理谓词决定。</p>
+<div class="note-warn"><b>公开边界：</b>该 commit 的仓库包含完整评测运行时与策略适配，训练闭环比照论文在 OpenPI、Isaac-GR00T、RLinf 及另一个 RUABench-Policy 仓库中。这里展示的是公开推理与桥接实现，不把它写成三种模型的训练器逐行复现。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S4.SS3" target="_blank" rel="noopener">英文原文 §4.3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-9">5.1 实验设置：先看控制条件，再看榜单</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>七个 RUA 和三个端到端政策的分数能否直接比较？只有先统一布局、指令、仿真预算和评分，再标出训练数据、模型访问方式与例外，才知道比较控制了什么。</div>
+<div class="note-pre"><b>先补一点背景：SR 与部分分数。</b><p>SR 是满足全部物理与时间条件的 episode 百分比，Score 是 0–100 的子任务进度。一个系统可以打开冰箱、取出物体却没及时关门，因而得到正 Score 但 SR=0。所有配置等权，意味着小配置集合不会被长任务或大量布局额外放大。</p></div>
+<p>七个 RUA 都通过官方 API、同一 RPent 代码执行 harness、默认 <code>low</code> 推理和无跨 episode 记忆运行。政策按本体微调，所有四种模式使用同一 checkpoint 和 20 Hz 开环动作块。Claude Opus 5.5 因 API 限流每配置仅测 1 个布局，其他系统原则上测 15 个，所以它的实时 SR=2.74% 与 GPT 的 1.64% / 1.46% 存在采样口径差异。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="机器人使用智能体榜单"><table class="compare"><thead><tr><th>系统</th><th>Offline SR / Score</th><th>Slow SR / Score</th><th>Medium SR / Score</th><th>Real-Time SR / Score</th></tr></thead><tbody>
+<tr><td>GPT-6.3 Astra</td><td>28.86 / 46.59</td><td>17.44 / 30.88</td><td>14.61 / 27.04</td><td>1.64 / 8.64</td></tr>
+<tr><td>GPT-6.2 Astra</td><td>9.77 / 23.45</td><td>5.30 / 16.23</td><td>5.39 / 15.56</td><td>1.46 / 8.03</td></tr>
+<tr><td>Claude Opus 5.5</td><td>10.96 / 22.32</td><td>2.74 / 13.85</td><td>4.11 / 14.70</td><td>2.74 / 8.49</td></tr>
+<tr><td>MiniMax-M4</td><td>1.55 / 8.70</td><td>0.82 / 5.26</td><td>0.27 / 3.90</td><td>0.37 / 2.36</td></tr>
+<tr><td>Qwen4-Max</td><td>1.83 / 8.11</td><td>1.19 / 5.66</td><td>0.55 / 3.90</td><td>0.09 / 2.49</td></tr>
+<tr><td>GLM-5.4</td><td>1.00 / 5.15</td><td>0.46 / 3.09</td><td>0.18 / 2.50</td><td>0.18 / 2.25</td></tr>
+<tr><td>DeepSeek-V4.1-Flash</td><td>0.73 / 3.75</td><td>0.46 / 3.59</td><td>0.27 / 2.59</td><td>0.00 / 1.54</td></tr>
+</tbody></table></div>
+<p>SR 单位为 %，Score 为 0–100；本表逐项来自论文 Table 2。Overall 是四种模式等权平均，不是把四组 episode 混合后重新计算。</p>
+<div class="note-warn"><b>比较限制：</b>RUA 零样本覆盖所有任务，政策依赖示范且有未评测本体；表格回答的是“这套接入方式在本基准中的表现”，不是模型预训练能力的纯粹排名。不同动作块长度也改变了闭环频率。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S5.SS1" target="_blank" rel="noopener">英文原文 §5.1 与 Table 2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-10">5.2 主结果：离线优势会在实时截止线上压缩</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>时间压力只让所有系统等比例变差，还是会改变方法之间的排序？结果显示，它不仅造成两阶段下滑，还会压缩离线领先差距，并在共享本体上让强政策在 Real-Time 超过所有 RUA。</div>
+<p>GPT‑6.3 的 Score 相对下降为 \((46.59-8.64)/46.59\approx81.45\%\)（推算，论文写 81.5%）。它对 Claude 的领先从 \(46.59-22.32=24.27\) 分缩到 \(8.64-8.49=0.15\) 分。Claude 实时 SR 最高，但 GPT‑6.3 实时 Score 仍最高，说明“完整完成更多”与“平均走得更远”可以同时给出不同第一名。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="跨本体四模式平均"><table class="compare"><thead><tr><th>系统</th><th>单臂夹爪 SR / Score</th><th>双臂夹爪 SR / Score</th><th>单臂灵巧手 SR / Score</th><th>双臂灵巧手 SR / Score</th></tr></thead><tbody>
+<tr><td>GPT-6.3 Astra</td><td>22.14 / 38.54</td><td>7.96 / 16.65</td><td>6.25 / 12.02</td><td>3.67 / 10.07</td></tr>
+<tr><td>GPT-6.2 Astra</td><td>8.41 / 21.89</td><td>1.94 / 8.45</td><td>1.46 / 7.02</td><td>0 / 5.38</td></tr>
+<tr><td>Claude Opus 5.5</td><td>8.33 / 19.25</td><td>1.39 / 8.32</td><td>0 / 9.22</td><td>0 / 10.25</td></tr>
+<tr><td>π0.5</td><td>5.56 / 16.81</td><td>6.76 / 21.57</td><td>1.67 / 6.02</td><td>未评测</td></tr>
+<tr><td>FastWAM</td><td>2.34 / 7.29</td><td>1.20 / 7.76</td><td>未评测</td><td>未评测</td></tr>
+<tr><td>GR00T N1.7</td><td>1.47 / 6.61</td><td>0 / 5.95</td><td>1.25 / 8.63</td><td>未评测</td></tr>
+</tbody></table></div>
+<p>π0.5 在双臂夹爪三种在线模式都领先 GPT‑6.3，最终四模式 Score 为 21.57 对 16.65。可是 GPT‑6.3 在单臂平台四模式平均更高，且只有 RUA 能零样本进入组合任务和双臂灵巧手。这支持“泛化广度与实时响应互补”，却不支持“政策全面优于智能体”。</p>
+<div class="note-warn"><b>证据限制：</b>表 3 混合四种模式，适合看总体折中，不适合单独证明实时响应。实时结论必须回到分模式表；同时，π0.5 等政策的已见任务表现也明显低于 100%，所以“响应更快”不等于“控制已经可靠”。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S5.SS2" target="_blank" rel="noopener">英文原文 §5.2 与 Table 3 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-11">5.3 系统效率：并发上限更多受显存约束</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>论文所称单 GPU 并发究竟覆盖多少任务，在哪些任务上失效？全量扫描显示，单环境和双环境几乎全覆盖，四环境则因启动接触、相机超时和显存容量出现明确边界。</div>
+<div class="note-pre"><b>先补一点背景：峰值显存与平均算力。</b><p>并发环境各自需要相机流、接触缓冲和规划临时空间。即使平均计算吞吐足够，某一瞬间的分配叠加也会耗尽显存；因此 96 GB 与 24 GB 的四环境差距不能只用 GPU 型号速度解释。</p></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="实时并发结果"><table class="compare"><thead><tr><th>GPU</th><th>1 worker</th><th>2 workers</th><th>4 workers</th><th>4-worker 峰值显存</th></tr></thead><tbody>
+<tr><td>RTX PRO 6000 96 GB</td><td>73/73</td><td>73/73</td><td>71/73</td><td>38.41 GiB</td></tr>
+<tr><td>RTX 4090 24 GB</td><td>72/73</td><td>72/73</td><td>62/73</td><td>23.92 GiB（通过项）</td></tr>
+</tbody></table></div>
+<p>PRO 6000 的两个失败是 Fetch and Serve Steak 的启动时钟超限和 Brew Coffee 的一次相机超时。4090 另有 10 项显存问题，全部 5 个双臂灵巧手配置在四环境下失败；降到双环境后 23 个双臂配置全部通过。由此可把优化建议落到减少并发或显存，而不是继续调模型。</p>
+<p>正式单环境 630 集里，RTF 最小值 0.9975，629/630 至少 0.999，峰值时钟滞后 244 ms，没有图像超过 500 ms。这个验证支撑的是“该正式运行没有把仿真超时混入低分”，不能外推为任意机器都能复现同一实时性。</p>
+<div class="note-warn"><b>边界：</b>Table 4 的显存汇总来自通过的四环境运行；附录 Table 8 还给出失败项在较大显存 profile 下的需求，最高约 34.23 GiB。不能把“通过的峰值低于 24 GiB”读成“所有任务都能在 24 GB 四并发运行”。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S5.SS3" target="_blank" rel="noopener">英文原文 §5.3 与 Table 4 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-12">6.1–6.2 诊断：为什么更大推理优势不能自动变成实时优势</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>榜单变化背后的因果链是什么？§6.1 把下降分成“从静止到开始走钟”和“从宽限到实时”两段，§6.2 则把剩余差异归因于零样本语义广度与高频局部控制的不同分工。</div>
+<p>前沿 RUA 从 Offline 到 Slow 已明显下降，因为世界开始在每次查询时运动；Slow 到 Medium 相对稳定，因为 4–8 倍墙钟宽限仍允许多轮恢复；到 Real-Time 再断崖式下降，因为查询时间接近或超过任务时间常数。这个形状与式 (1) 的预算 \(W/\rho\) 一致，但不是普适定律：具体拐点取决于任务窗口和模型延迟分布。</p>
+<p>RUA 的长处是面对新指令、新组合和新本体时直接调用语义规划，政策的长处是本地连续输出。作者因此建议分层双系统：慢系统负责“做什么与何时切换”，快系统负责“如何连续跟踪”。这属于由结果引出的架构方向，论文没有把这种新控制器作为基线实测。</p>
+<div class="note-warn"><b>替代解释：</b>政策动作的 shorter chunk 会带来更多视觉修正，RUA 还要经过通用工具接口；二者差异不只来自基础模型。要证明“范式本身”的因果，需要进一步匹配动作频率、训练数据、工具层和推理硬件。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S6.SS1" target="_blank" rel="noopener">英文原文 §6.1 ↗</a> · <a href="https://arxiv.org/html/2612.25287v2#S6.SS2" target="_blank" rel="noopener">§6.2 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-13">6.3–6.4 能力与推理预算：长程失败不是只靠加速就能解决</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>实时低分里，哪些来自慢，哪些即使暂停推理也失败？分能力结果和推理强度消融把两类问题拆开：长程组合在 Offline 已经卡住，而更深推理的收益会随墙钟宽限消失。</div>
+<div class="note-pre"><b>先补一点背景：受控消融。</b><p>GPT‑6.2 的 low 与 xhigh 使用同一提示、工具、执行上限和冻结布局，因此推理强度是主要改动变量。它仍可能同时改变 token 数、单次延迟和计划质量，所以“收益缩小”要从决策质量与时间成本两端解释。</p></div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/fig8.svg" alt="五种能力得分与 low 对 xhigh 推理强度比较" loading="lazy"></div><figcaption><b>原文图 8。怎么看：</b>左侧是四模式平均分，不是 SR；右侧同时给 low / xhigh 的 SR 与 Score。重点看增益从 Offline 的 +15.37 缩到 Real-Time 的 +0.34，而长程柱子在 Offline 也没有完整成功。<a href="https://arxiv.org/html/2612.25287v2#S6.F8" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>GPT‑6.3 在五项主能力上均领先，运动预测优势最大：31.15 对第二名 12.24。可是七个 low-effort RUA 在 Offline 也没有完整完成任何长程任务，最高分仅提供部分进度。这说明跨阶段状态追踪、失败恢复与可复用技能组合是独立瓶颈。</p>
+<p>GPT‑6.2 xhigh 相对 low 的 Score 增益为：Offline \(38.82-23.45=15.37\)，Slow \(29.32-16.23=13.09\)，Medium \(17.81-15.56=2.25\)，Real-Time \(8.37-8.03=0.34\)。固定提高推理档位在静止环境里划算，在紧迫环境中却把额外质量换成更少干预机会，所以更合理的策略是按任务紧急度动态分配推理预算。</p>
+<div class="note-warn"><b>证据边界：</b>长程零成功只覆盖这七个 low-effort 基线，不能推广为所有模型的上限。xhigh 只测试 GPT‑6.2，不能推断每个模型在每个任务上都应降低推理强度；稳定阶段仍可能值得深思。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S6.SS3" target="_blank" rel="noopener">英文原文 §6.3 ↗</a> · <a href="https://arxiv.org/html/2612.25287v2#S6.SS4" target="_blank" rel="noopener">§6.4 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-14">6.5 调度诊断：工具调用次数与墙钟占用不是一回事</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>既然观察与状态查询占这么多调用，为什么它们却不是最大时间项？因为单次查询很轻，而模型推理和物理动作各自很长。调度优化必须看时间轴，不能只数调用。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/fig9.svg" alt="单臂闭环的推理、执行、感知时间占比与工具调用构成" loading="lazy"></div><figcaption><b>原文图 9。怎么看：</b>左侧是三种在线模式平均的墙钟占比，右侧是调用次数占比和每集调用数。两幅图的分母不同；例如观察 / 状态查询占 49.1%–86.4% 的调用，却至多占 4.05% 的墙钟时间。<a href="https://arxiv.org/html/2612.25287v2#S6.F9" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>七个 RUA 的模型推理占在线墙钟 53.5%–87.1%。MiniMax、DeepSeek、GLM 把 71.6%–74.7% 的调用花在重复 3D / 状态查询，每集调用达到 300、201、120 次；GPT‑6.3 平均 98 次，其中 35.4% 是 3D 状态查询，仍有 70.9% 时间在模型推理。</p>
+<p>在线压力还使每集工具调用下降 35%–67%，这意味着系统不是简单地“做得更多所以更慢”，而是物理截止提前终止了许多循环。优化优先级因此是缩短模型回合、减少冗余状态查询、用事件驱动等待替代反复轮询，并重叠推理与已排队动作。</p>
+<div class="note-warn"><b>反例：</b>Claude 的执行时间占比 43.5%，MiniMax 为 31.1%，高于 GPT‑6.3 的 25.05%，但后两者得分远低于 GPT‑6.3。执行占比高可能来自动作慢、恢复多或回合少，不能单独作为实时能力指标。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S6.SS5" target="_blank" rel="noopener">英文原文 §6.5 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-15">7 结论：这套基准能证明什么，下一步该测什么</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>RUABench 的贡献最终落在哪些可复用结论上？它把物理时间纳入正确性，证明离线榜单不足以预测实时部署，并用计时、能力和调度诊断指出下一批对照实验。</div>
+<p>最坚实的结论是：在同一任务与公开观测下，连续走钟会显著改变表现与排序；固定更深推理在实时条件下收益缩小；原子技能成功不保证组合成功；高自由度与双臂接口需要新的动作抽象。系统贡献则让“模型慢”和“仿真慢”可以分开记录。</p>
+<p>下一步应直接比较同步 RUA、异步 RUA、分层双系统与带预测提前量的政策，并统一动作频率后做消融。实机还需要传感器抖动、网络断连、执行器饱和和安全约束测试，不能由当前仿真结果替代。</p>
+<div class="note-warn"><b>结论边界：</b>论文没有给出真实机器人实验，也没有实测它提出的分层双系统。开放榜单会继续变化，本页数字对应 v2 论文快照。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#S7" target="_blank" rel="noopener">英文原文 §7 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-a">附录 A：机器人、过程模型、冻结布局与示范怎样生成</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>正文的 73 个任务怎样从资产变成可重复的训练与评测实例？附录 A 依次规定本体和频率、资产校验、初始状态冻结以及示范筛选，解决“同一任务每次是否真从同一状态开始”的问题。</div>
+<div class="note-pre"><b>先补一点背景：20 Hz 目标如何在 200 Hz 物理上执行。</b><p>每 50 ms 收到一个关节目标，控制器在随后十个 5 ms 物理步之间线性插值。这样视觉查询保持 20 Hz，而接触积分保持 200 Hz；提高控制频率和物理频率是两条独立旋钮。</p></div>
+<p>四种本体为 7+1 自由度 Panda、两个 6+1 自由度 ARX5、7+22 自由度 FR3、双臂 12+44 自由度 ARX5；每臂有腕部相机，加固定外相机，RGB-D 为 640×480。刚体与机构由 PhysX 求解，液体、化学与热过程由解析状态模型驱动，再以颜色和液位渲染给模型。</p>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/titration.png" alt="滴定关阀过早、适时与过晚的三种结果" loading="lazy"></div><figcaption><b>原文图 10。怎么看：</b>三组依次为黄色过早、绿色适时、蓝色过晚。关阀后残余混合仍改变颜色，所以控制目标应预测未来稳定状态，而不是只追踪当前帧颜色。<a href="https://arxiv.org/html/2612.25287v2#A1.F10" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>资产先统一米制尺度、坐标、质量和碰撞体，再检查 USD 引用、闭合网格、静止漂移和关节全行程。冻结布局在重力稳定后记录物体位姿、关节、任务参数、外观、指令与种子，且只保留专家可解的实例，专家轨迹不进入训练。启动时再以 1 mm、0.1° 和 \(10^{-4}\) 的速度 / 关节容差核对现场状态。</p>
+<p>夹爪示范由 affordance 参数化技能与 cuRobo 在 Offline 生成，灵巧手先采 VR 遥操作再用 MimicGen 扩展。HDF5 数据含 20 Hz RGB、关节、指令、绝对目标和时间戳；除成功与数组完整外，还要从同一初态开环重放成功才保留。</p>
+<div class="note-warn"><b>选择偏差：</b>只保留专家可解布局能排除坏实例，却也让评测分布偏向参考专家能力范围。专家轨迹排除训练避免直接泄漏，但任务设计和资产 affordance 仍由同一套系统生成。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A1" target="_blank" rel="noopener">英文附录 A ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-b">附录 B：计时、并发、保真与接口的完整工程账</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>正文协议在高负载下怎样保持可审计？附录 B 把启动排除、墙钟超时、CPU 绑定、渲染错相、物理 profile 和双时间戳全部写成可检查的运行约束。</div>
+<p>时长为 \(T\) 的任务在线墙钟预算是 \(T/\rho\)，运动或等待 \(d\) 仿真秒的客户端超时为 \(\max(120,d/\rho+30)\) 秒；GPU 求解看门狗固定 110 秒，因为计算量与 \(\rho\) 无关。超时后不重试旧命令，因为动态场景已经改变。</p>
+<p>主机层给 worker 分配不共享超线程的物理核，每 worker 四个 PhysX 线程与一个 PyTorch CPU 线程，第 \(i\) 个 worker 的渲染相位错开 \(50i/N\) ms。Match Rod and Groove 的峰值图像年龄由 701.5 降至 103.0 ms，Find Ball 的每周期物理计算由 87.1 降至 46.0 ms。</p>
+<p>接口同时保存 <code>sim_time_s</code>、<code>captured_sim_time_s</code> 与动作回显的 <code>observed_sim_time_s</code>，所以 \(\Delta t_{\rm sim}=\rho(t_{\rm sub}-t_{\rm cap})=\rho(A+\tau)\) 能从日志重算。原图 7(b) 的评分器、公开桥和物理循环因此有了可逐行核验的对应物。</p>
+<div class="note-warn"><b>保真边界：</b>专家重放能发现明显接触回归，但不是对每一种轨迹的数学等价证明。论文也保留了五个全精度任务和失败并发配置，复现时应检查每集记录的 profile diff，而非默认所有优化无损。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A2" target="_blank" rel="noopener">英文附录 B ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-c">附录 C：6264 条示范与训练 / 推理配置</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>政策的“响应快”是在什么数据和开环长度下获得的？附录 C 给出按本体分开的训练集、动作维度和查询长度，也明确 RUA 每回合的执行上限。</div>
+<div class="note-pre"><b>先补一点背景：轨迹数与训练任务数。</b><p>Panda 的 32 个原子任务每任务每背景 40 条，所以 \(32\times3\times40=3840\)；ARX5 为 \(13\times3\times40=1560\)。FR3 从 42 条 VR 示范生成 960 条候选，再过滤 10% 得 864。合计 \(3840+1560+864=6264\)。</p></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="政策训练与动作块"><table class="compare"><thead><tr><th>政策 / 平台</th><th>训练要点</th><th>评测动作块</th><th>开环时长（20 Hz）</th></tr></thead><tbody>
+<tr><td>π0.5 / Panda、ARX5</td><td>OpenPI，60k 步，batch 256</td><td>50</td><td>2.5 s</td></tr>
+<tr><td>π0.5 / FR3</td><td>RLinf，14k 步，batch 512，选 12k</td><td>8（从 25 截断）</td><td>0.4 s</td></tr>
+<tr><td>GR00T / Panda</td><td>100k 步，batch 640，冻结 VLM</td><td>16</td><td>0.8 s</td></tr>
+<tr><td>GR00T / ARX5</td><td>100k 步，选 40k</td><td>16</td><td>0.8 s</td></tr>
+<tr><td>GR00T / FR3</td><td>全参 42k 步，batch 512</td><td>8</td><td>0.4 s</td></tr>
+<tr><td>FastWAM / 两种夹爪</td><td>RLinf，约 3 epochs，batch 256</td><td>32，10 步去噪</td><td>1.6 s</td></tr>
+</tbody></table></div>
+<p>10 个 Panda 组合任务、5 个 ARX5 held-out 任务和全部双臂灵巧手均排除训练。RUA 则每 episode 最多 100 个交互回合、120 秒代码执行墙钟、每次代码执行 100 个原语调用，整体安全上限 4800 秒。</p>
+<div class="note-warn"><b>复现边界：</b>不同模型采用各自官方训练约定和不同 checkpoint，动作块也不同；这是实用基线而非严格同预算模型赛。开源仓库发布 checkpoint 与配置，本文页只核验了主评测仓库的推理适配，未执行训练。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A3" target="_blank" rel="noopener">英文附录 C ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-d">附录 D：AT‑Score 怎样奖励更早完成，而不是只看终点</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>两个系统最终得到同样的部分进度，怎样区分一个早早完成、另一个最后一刻才完成？附录 D 增加任意时刻分数 AT‑Score，并给出按本体、能力和推理强度的完整结果表。</div>
+<div class="note-pre"><b>先补一点背景：右连续阶梯积分。</b><p>子任务进度 \(s(t)\) 在达成里程碑时跳升，在两次事件之间保持不变。因此积分就是每段“高度 × 持续墙钟时间”之和。任务提前结束后，把已达到的进度保持到原定 \(T_{\rm wall}\)，避免早退被当成快成功。</p></div>
+<div class="formula">$$\mathrm{AT\!-\!Score}=\frac1{T_{\rm wall}}\int_0^{T_{\rm wall}}s(t)\,dt,\qquad T_{\rm wall}=T/\rho.$$</div>
+<p><b>离散推导：</b>若里程碑在 \(t_i\) 达到高度 \(s_i\)，下一事件在 \(t_{i+1}\)，则该段面积为 \(s_i(t_{i+1}-t_i)\)，除以 \(T_{\rm wall}\) 后求和。等价地，每次新增高度 \(\Delta s_i=s_i-s_{i-1}\) 会享受剩余时间 \(T_{\rm wall}-t_i\)，所以代码写成 \(\sum_i\Delta s_i(T_{\rm wall}-t_i)/T_{\rm wall}\)。</p>
+<p><b>算例（推算）：</b>设预算 100 s，20 s 时得 40 分，60 s 时再得 30 分，最终 70 分。AT‑Score 为 \([40(60-20)+70(100-60)]/100=44\)。若同样 70 分在 10 s 就全部获得，则为 \([70(100-10)]/100=63\)。终点 Score 相同，时间面积不同。</p>
+<div class="code-title">源码：每个新增进度按剩余墙钟时间计面积 · evaluation/metrics/anytime.py:91–106</div>
+<pre class="src-code" tabindex="0" role="region" aria-label="AT Score 计算源码"><code><span class="src-line"><span class="ln" aria-hidden="true">91</span>        new_height = (</span><span class="src-line"><span class="ln" aria-hidden="true">92</span>            100.0</span><span class="src-line"><span class="ln" aria-hidden="true">93</span>            if status == "success"</span><span class="src-line"><span class="ln" aria-hidden="true">94</span>            else max(height, float(score), min(99.0, float(sum(peaks.values()))))</span><span class="src-line"><span class="ln" aria-hidden="true">95</span>        )</span><span class="src-line"><span class="ln" aria-hidden="true">96</span>        curve.append(dict(event, progress=new_height))</span><span class="src-line"><span class="ln" aria-hidden="true">97</span>        increments.append((new_height - height) * max(0, horizon - t))</span><span class="src-line"><span class="ln" aria-hidden="true">98</span>        height = new_height</span><span class="src-line"><span class="ln" aria-hidden="true">99</span>    measured = verdict is not None and bool(curve)</span><span class="src-line"><span class="ln" aria-hidden="true">100</span>    area = math.fsum(increments) if measured else None</span><span class="src-line"><span class="ln" aria-hidden="true">101</span>    return dict(</span><span class="src-line"><span class="ln" aria-hidden="true">102</span>        schema=SCHEMA,</span><span class="src-line"><span class="ln" aria-hidden="true">103</span>        t_max_wall_s=horizon,</span><span class="src-line"><span class="ln" aria-hidden="true">104</span>        events=curve,</span><span class="src-line"><span class="ln" aria-hidden="true">105</span>        area_wall_s=area,</span><span class="src-line"><span class="ln" aria-hidden="true">106</span>        at_score=area / horizon if measured else None,</span></code></pre>
+<p><a href="https://github.com/RLinf/RUABench/blob/9c16f6705de67b7158529cf4c1173cfdc70cc189/ruabench/runner/evaluation/metrics/anytime.py#L91-L106" target="_blank" rel="noopener">固定源码 ↗</a>。第 97 行正是上面的增量形式，<code>math.fsum</code> 减少长轨迹浮点累加误差。第 110–149 行还会从原始事件重算并验证积分、终态和成功时间，防止报告与日志漂移。Offline 因推理停表，不报告这个在线指标。</p>
+<div class="note-warn"><b>指标边界：</b>AT‑Score 衡量进度出现得早晚，仍受子任务权重和固定预算影响；它不是 SR，也不会奖励“快但失败”超过“慢而成功”到无限程度，因为成功高度固定为 100。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A4" target="_blank" rel="noopener">英文附录 D 与式 (3) ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-e">附录 E：失败案例揭示“快”之外还缺什么</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>如果模型已经本地高频运行，为什么仍错过动态目标？附录 E 用失败轨迹说明，子目标优先级、预测提前量、手指预成形和双臂协同都不能由低延迟自动补齐。</div>
+<figure class="paper-fig"><div class="imgs one"><img src="ruabench/fig/failure-rollouts.png" alt="四种本体上的错过拦截、抓握滑移与双臂协调失败" loading="lazy"></div><figcaption><b>原文图 11。怎么看：</b>每行从左到右是一集，(a)(b) 是错过移动目标，(c)(d) 是接触与协调失败。Offline 也会失败，因为暂停只作用于推理，物理执行仍然连续。<a href="https://arxiv.org/html/2612.25287v2#A5.F11" target="_blank" rel="noopener">原图 ↗</a></figcaption></figure>
+<p>GR00T 找到球后仍先把杯子送回杯垫，导致紧急拦截被非紧急整理挤掉；RUA 把蛋放向移动盒子的旧坐标，说明语义分拣正确但缺少轨迹预测。灵巧手未预成形就合指，工具在抬起时滑脱；单臂固定番茄、另一臂去剪，传送带反而把固定抓握变成拉扯。</p>
+<p>组合泛化更弱：三个政策在 10 个 held-out 组合任务与 5 个 held-out 双臂任务上，四种模式全部 SR=0。π0.5 的 Find Ball 和 Bank Ball 分别得 51.33、56.00，但组合成 Bank Hidden Ball 只有 2.00。额外物体、前段造成的场景变化和新协调要求都可能造成分布偏移，作者把这些作为解释而非唯一因果证明。</p>
+<p>跨本体 Offline 共享八任务上，GPT‑6.3 从单臂夹爪 67.48 降到单臂灵巧手 30.62，降幅 54.6%。在 968 集有双臂运动日志的 Offline 试验里，573 集完全没用 <code>move_dual</code>，即 \(573/968\approx59.2\%\)，说明接口已提供同步能力也不保证模型会采用。</p>
+<div class="note-warn"><b>证据边界：</b>这些图是机制示例，不是失败率分解。它们适合生成“紧急度切换、预测提前量、预成形、同步顺应控制”的后续假设，不能据此给每种故障分配百分比。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A5" target="_blank" rel="noopener">英文附录 E ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-f">附录 F：73 个任务怎样覆盖动态操作空间</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>任务清单是否只是在同一抓取上换物体？附录 F 给出每个配置的描述与指令，显示动态来源、操作技能、过程反馈和组合方式确实不同，但仍有共享模板。</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="任务附录导读"><table class="compare rows"><thead><tr><th>主能力</th><th>任务结构</th><th>代表性配置</th></tr></thead><tbody>
+<tr><td>目标选择 18</td><td>视觉歧义、隐藏目标、读屏与改单，常叠加移动拦截</td><td>Pick Parcel、Build Largest Number、Reload Order、Complete Kit</td></tr>
+<tr><td>精确执行 15</td><td>配合、切割、工具使用、稳定堆叠与双臂协同</td><td>Slice Banana、Match Rod and Groove、Harvest Tomato、Build Pyramid</td></tr>
+<tr><td>运动预测 11</td><td>移动容器、滚动球、旋转目标与反弹轨迹</td><td>Catch Balls、Bank Ball、Insert Pins、Load Eggs</td></tr>
+<tr><td>反应控制 21</td><td>颜色、液位、温度、泡沫和泄漏等连续反馈</td><td>Titrate Solution、Derust Plate、Collect Distillate、Pour Agar</td></tr>
+<tr><td>长程规划 8</td><td>多个原子阶段共享物体、时间与不可逆状态</td><td>Process Iron Wire、Fetch and Serve Steak、Separate and Assay Sample</td></tr>
+</tbody></table></div>
+<p>以 Separate and Assay Sample 为例，系统先倒入两相样本并等待分层，只收下层水相，再把同一个烧杯移到滴定区，分次加液并等待混合，最后保持烧杯直立且两个阀关闭。它把“选择正确液体”“移动时不撒”“预测滴定终点”“维护跨阶段物体身份”放在同一条因果链上，所以任一阶段失误都会污染后续输入。</p>
+<p>Brew Coffee 则规定 30 g 润洗、20 g 咖啡粉和 100 / 200 / 300 g 三阶段注水，每次 upright pause 并等待完全下滴。这里的难点既有双臂工具调度，也有按视觉 / 重量阶段切换的长程状态。</p>
+<div class="note-warn"><b>覆盖边界：</b>73 是配置数、57 是独特工作流数，跨本体版本共享任务语义。大量任务围绕传送带、桌面与实验装置构造，不能据此推断对户外、移动操作、人机协作或真实接触分布的覆盖。</div>
+<p class="note-links"><a href="https://arxiv.org/html/2612.25287v2#A6" target="_blank" rel="noopener">英文附录 F：全部任务说明 ↗</a> · <a href="https://ruabench.github.io/#videos" target="_blank" rel="noopener">官方 73 个演示 ↗</a></p>
+</section>
+
+<section class="note">
+<h3 id="n-impact">后来怎么样了</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>论文发布后的版本与开源状态发生了什么？因为论文很新，本节只记录官方可核验变化，不把未来影响写成既成事实。</div>
+<p>v1 于 2026-12-15 提交，v2 于 2026-12-20 加入 GPT‑6.3 Astra 结果并更新图、分析和作者信息。官方仓库在 2026-12 公开评测代码、73 个 USD 场景和在线榜单；本页另核验了 2026-12-22 的固定 commit。论文提到的实时执行、异步推理与分层 VLA 可结合站内 <a href="pi-family.html">π 家族联合精读</a> 和 <a href="lerobot.html">LeRobot 异步部署精读</a> 继续比较。</p>
+<div class="note-warn"><b>时间口径：</b>截至本页核验时，论文仍是 arXiv preprint，正式同行评审信息未列出。Semantic Scholar 的引用数见页首快照，不能与作者自报实验混作独立复现。</div>
+</section>
+
+</div>
+
+<h2 id="authors">作者</h2>
+<p class="w-note">单位与分工按 v2 论文署名。共同核心贡献者按技术域字母序，下面只复述论文公开分工，不补充无法核验的个人履历。</p>
+<div class="author-cards">
+  <div class="author-card"><b>Peihong Wang · Shengbang Liu</b><div class="aff">ZGCA / BIT；THU / Striding AI</div>分别负责 Architecture & Core Codebase、Benchmark Narrative & Visualization。</div>
+  <div class="author-card"><b>Shengjie Ye · Xingyu Liu</b><div class="aff">THU / SCU；BUAA</div>分别负责 Closed-Loop Evaluation & Baselines、Dynamic Task & Scenario Design。</div>
+  <div class="author-card"><b>Huanming Zhang · Yuzhuo Miao</b><div class="aff">THU；ZGCA / HIT</div>分别负责 Experimental Protocol & Analysis、Expert Solvers & Task Verification。</div>
+  <div class="author-card"><b>Mingjie Wei · Yixian Zhang</b><div class="aff">Sharpa / ZGCA / HIT；THU / Striding AI</div>分别负责 Multi-Robot Teleoperation & Data、Project Conception & Coordination。</div>
+  <div class="author-card senior"><b>Chao Yu</b><div class="aff">THU / Striding AI</div>论文标注的通讯作者。</div>
+</div>
+
+<h2 id="impact">影响力</h2>
+<ul>
+  <li><b>引用</b>：见页首 Semantic Scholar 快照；论文于 2026-12 首发，当前不适合用引用数判断长期影响。</li>
+  <li><b>开源 / 采用</b>：官方仓库 Apache-2.0，提供评测代码、场景资产、政策 checkpoint 与在线榜单；GitHub API 在 2026-12-23 返回 103 stars、6 forks。</li>
+  <li><b>发表</b>：arXiv v1 2026-12-15，v2 2026-12-20；论文未列正式会议或期刊。</li>
+</ul>
+
+<h2 id="more">延伸阅读</h2>
+<ul>
+  <li><a href="pi-family.html">Physical Intelligence：π 家族与通用机器人政策</a>——动作块、实时执行与分层架构。</li>
+  <li><a href="lerobot.html">LeRobot：从零搭建示范到自主执行</a>——示范格式、训练、同步与异步推理。</li>
+  <li><a href="robot-chess-bench.html">RobotChessBench：机器人快棋系统</a>——另一类把物理时间和规则纳入成败的基准。</li>
+  <li><a href="https://ruabench.github.io/docs/evaluation-protocol.html" target="_blank" rel="noopener">RUABench 官方评测协议与提交文档 ↗</a></li>
+  <li><a href="../index.html">返回论文书架</a></li>
+</ul>
+
+<p class="license-note">本页是对论文的中文精读笔记，正文为本站撰写，并非翻译。数字与结论以 <a href="https://arxiv.org/abs/2612.25287v2" target="_blank" rel="noopener">arXiv v2</a> 为准；原图 1–11 取自该版本并保留图号和链接，arXiv 页面标注 “arXiv.org perpetual non-exclusive license”，未为图片单列其他许可。代码摘录来自 Apache-2.0 官方仓库固定 commit，保留原始行号与链接。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>
