@@ -6264,7 +6264,8 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/lerobot.html",
       "tldr": "从 SO-101 遥操作采集 demonstrations 出发，逐行拆解 Parquet + MP4 数据格式、清洗与时间窗口、ACT/CVAE、PyTorch 训练、同步与异步部署，以及带 Wilson 区间的闭环评测，最后给出可执行的分阶段复建路线。",
       "tags": ["机器人学习", "Behavior Cloning", "LeRobotDataset", "ACT", "CVAE", "异步推理", "LIBERO", "源码精读", "第一性原理"]
-       {
+    },
+    {
       "id": "ruabench",
       "track": "robotics-systems",
       "also": ["physical-intelligence", "world-evaluation"],
@@ -6287,7 +6288,8 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/ruabench.html",
       "tldr": "让物理世界在模型推理时继续运动，以实时因子、逐控制步时钟滞后和图像年龄检验动态操作。73 个配置覆盖四类本体与五种能力，并用固定源码拆解非阻塞桥接、动作队列、评分和并发仿真。",
       "tags": ["机器人基准", "实时仿真", "动态操作", "Robot-Use Agent", "VLA", "Isaac Sim", "源码精读"]
-    }  ],
+    }
+  ],
   "edges": [
     { "from": "jepa-foundations", "to": "i-jepa", "label": "构想首次落地：图像" },
     { "from": "i-jepa", "to": "v-jepa", "label": "空间 → 时空；L2 → L1" },
