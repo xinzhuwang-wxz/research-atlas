@@ -79,6 +79,7 @@ No full translation**: the vLLM page keeps the translation it already has, but n
    code stars with a date. More: links to related reading pages / legacy pages and back to `../index.html`.
 7. **Check.** `python scripts/check.py` (0 errors), then look at the page in a browser at desktop and phone width:
    formulas render, every figure loads, no horizontal overflow, the notes read naturally.
+8. **Publish, verify online, then clean up (final step).** 用户已长期授权：在本任务要求的全部上传、发布和线上验收完成后，直接清理本次及历次精读留下的 `.research/` 等研究缓存和中间产物，无需再次询问。先列清单并停止本次启动的服务与后台任务，再删除论文 HTML/LaTeX/PDF、解析 JSON、源码克隆、下载数据、临时环境、测试输出和浏览器截图；保留注册表、指标、最终页面及其引用的图片等上线产物。清理后复查工作区并报告结果。
 
 Reading notes are commentary in our own words, not a translation: do not reproduce paragraphs of the paper. Short
 technical terms, formulas and individual numbers are fine.
