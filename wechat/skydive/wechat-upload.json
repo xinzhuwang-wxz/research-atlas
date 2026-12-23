@@ -1,0 +1,23 @@
+{
+  "title": "Skydive 证据链还原：闭源的实时电脑 Agent，究竟怎样运转？",
+  "author": "Research Atlas",
+  "summary": "Skydive 的官方源码与训练配方尚未公开，公开材料却留下了完整侦查路径：连续桌面视频、同模型测速、客户端权限、两级安全栈和红队记录。本文沿证据逐级重建控制闭环，验算延迟与动态界面风险，并标出私有实现的边界。",
+  "cover": "/Users/bamboo/Githubs/research-atlas/wechat/skydive/cover.png",
+  "body": "/Users/bamboo/Githubs/research-atlas/wechat/skydive/paste.html",
+  "images": [
+    {
+      "index": 1,
+      "marker": "【图片 01】official-architecture.webp",
+      "path": "/Users/bamboo/Githubs/research-atlas/wechat/skydive/assets/official-architecture.webp",
+      "source": "assets/official-architecture.webp",
+      "alt": "OpenAI 官方架构示意图。上半部分的截图、动作、新截图依次排列；下半部分的 Live Video 与 Live Audio 持续横跨多个 Action。图呈现输入与动作的时间关系，帧率、时延数值和内部进程留待官方进一步披露。来源：OpenAI《Meet Skydive》。"
+    },
+    {
+      "index": 2,
+      "marker": "【图片 02】observation-age.svg",
+      "path": "/Users/bamboo/Githubs/research-atlas/wechat/skydive/assets/observation-age.svg",
+      "source": "assets/observation-age.svg",
+      "alt": "本站示意图：一张画面从采集、传输、推理、安全复核到点击的时间线。观察年龄从采集时刻算到动作派发时刻；复核之后的界面变化仍需重新定位。"
+    }
+  ]
+}

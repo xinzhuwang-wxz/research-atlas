@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenAI Skydive 精读：从截图回合到实时桌面控制</title>
+<meta name="description" content="基于 OpenAI 官方材料、系统卡、媒体采访与社区实测，分层重建 Skydive 的实时多模态架构、动作闭环、安全栈、延迟收益与公开证据边界。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+</head>
+<body data-root="../" data-page-kind="reading" data-track="agent-harness" data-node="skydive">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+<div class="paper-head">
+  <div class="kicker">系统精读 · AGENT HARNESS · 2026-12</div>
+  <h1>Skydive：把电脑操作从“截图回合制”改成实时控制</h1>
+  <p class="en-title">Meet Skydive: Real-Time Computer Use in ChatGPT</p>
+  <div class="paper-authors">OpenAI Skydive Team</div>
+  <div class="paper-affil">OpenAI · Frontier Interfaces 与 Computer Use 团队</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">官方发布 ↗</a>
+    <a class="pill" href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" target="_blank" rel="noopener">系统卡 §10 ↗</a>
+    <a class="pill" href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows" target="_blank" rel="noopener">使用与数据说明 ↗</a>
+  </div>
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl"><span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span><button class="btn" type="button" data-fav>☆ 收藏</button><span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span><button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button></div>
+  <p class="w-note" style="margin-top:6px">资料核对至 2026-12-22。阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+<h2 id="notes">逐层精读</h2>
+<p class="notes-intro">这不是一篇论文，公开材料也没有官方源码。因此本页按“问题 → 可证事实 → 机制重建 → 算例 → 证据边界”组织。青色框补前置知识，警示框指出最容易把推断误当事实的地方。</p>
+<div id="notes-body">
+<section class="note">
+<h3 id="n-0">0 导读：真正被重建的是“控制回路”</h3>
+<p>Skydive 是 ChatGPT 桌面应用里的实时电脑操作界面，使用 GPT-6.1 Terra。用户说话或打字后，它持续接收桌面视频，在动作仍在执行时继续看屏幕，并通过鼠标、键盘和屏幕浮层完成操作或指导。</p>
+<p>它最重要的变化可以压成一句话：<b>观察不再由模型按回合索取，而成为持续输入；说话、理解、执行、复核因此在时间上重叠。</b>同一个 Terra 模型放进旧版 ChatGPT Computer Use 时是基线，所以官方 17×、26× 的响应提速主要证明 harness、推理服务、传输和客户端共同改造的效果，不能证明 Terra 的权重突然变强。</p>
+<p>读完本页，你应能独立画出公开可证的系统闭环，解释为何点击提速不等于整项任务同比提速，计算观察陈旧度和流水积压，说明两级安全检查能防什么、不能防什么，并准确说出哪些内部机制仍未知。</p>
+<div class="note-pre"><b>先约定四种证据：</b><p><b>[官]</b> 是 OpenAI 发布、系统卡和帮助中心；<b>[访]</b> 是具名工程师对媒体或直播的说明；<b>[察]</b> 是第三方对客户端、网络或实测的观察；<b>[推]</b> 是本页根据系统约束做的推导。推导可以帮助设计复现，但不能倒填为 OpenAI 的实现事实。</p></div>
+<p class="note-links"><a href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">官方发布 ↗</a> · <a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" target="_blank" rel="noopener">系统卡附录 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-1">1 第一性原理：电脑 Agent 的瓶颈是“决策所用状态已经过期”</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>既然旧系统也能看图、推理和点击，为什么仅仅改成视频流会产生数量级差异？答案要从一次动作所依赖的信息何时产生说起。</div>
+<div class="note-pre"><b>先补一点背景：闭环控制。</b><p>恒温器先看温度，再决定加热，随后重新测温。电脑 Agent 也遵循同样的“观察 \(o_t\) → 动作 \(a_t\) → 新观察 \(o_{t+1}\)”回路。区别在于桌面会被网页加载、动画、弹窗、用户输入和 Agent 自己持续改变，所以观察不仅有内容，还有<b>采集时间</b>。</p></div>
+<p>旧 CUA 的公开循环是：把截图加入上下文；结合历史截图和动作推理；点击、滚动或输入；再取得下一张截图。[官] 若一次观察、上传、推理、复核、执行分别耗时，系统只能串行支付这些等待。Skydive 让新画面在执行期间继续到达，并让语音直接以音频 token 流入模型，因此省去了“先完整转写、再提交、再请求截图”的若干串行边界。[官]</p>
+<figure class="paper-fig"><div class="imgs one"><img src="skydive/fig/architecture.webp" alt="OpenAI 对比逐次截图与连续音视频流的官方架构示意图" loading="lazy"></div><figcaption><b>官方架构示意图。怎么看：</b>上半部分的截图、动作和新截图依次排列，表示回合串行；下半部分的 Live Video、Live Audio 横向连续展开，而三段 Action 分布在时间轴上，表示动作期间输入仍持续。图没有标帧率、时延数值或内部进程，因此只能读取数据流关系。<a href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">官方来源 ↗</a></figcaption></figure>
+<div class="dia"><div class="dia-title">公开可证的功能闭环（线宽不代表数据量）</div>
+<svg class="dg" viewBox="0 0 960 330" role="img" aria-label="桌面视频与语音进入模型，候选动作经过安全复核后执行，屏幕变化继续反馈">
+<rect x="25" y="42" width="175" height="72" rx="12" class="data"/><text x="112" y="72" text-anchor="middle">桌面视频 / 文本</text><text x="112" y="94" text-anchor="middle">麦克风音频 token</text>
+<rect x="285" y="42" width="180" height="72" rx="12" class="enc"/><text x="375" y="72" text-anchor="middle">GPT-6.1 Terra</text><text x="375" y="94" text-anchor="middle">流式感知与决策</text>
+<rect x="550" y="42" width="165" height="72" rx="12" class="reg"/><text x="632" y="72" text-anchor="middle">同步两级复核</text><text x="632" y="94" text-anchor="middle">探针 → 推理系统</text>
+<rect x="770" y="42" width="160" height="72" rx="12" class="act"/><text x="850" y="72" text-anchor="middle">本机执行器</text><text x="850" y="94" text-anchor="middle">鼠标 / 键盘 / 浮层</text>
+<path d="M200 78 H285" class="edge enc"/><path d="M465 78 H550" class="edge enc"/><path d="M715 78 H770" class="edge act"/>
+<path d="M850 114 V210 H112 V114" class="edge idx"/><text x="480" y="236" text-anchor="middle">动作改变桌面，新画面持续返回；用户也能改口或停止</text>
+<rect x="285" y="270" width="180" height="42" rx="9" class="pred"/><text x="375" y="297" text-anchor="middle">用户语音可并行修正</text><path d="M375 270 V114" class="edge pred"/>
+</svg><div class="dia-note">本站根据官方发布和系统卡绘制；进程划分、队列和内部动作格式未公开。</div></div>
+<p>第一性原理不是“视频天然比图片聪明”，而是<b>让动作依据尽可能接近执行时刻的世界状态，并减少不能重叠的等待</b>。这也解释它的局限：连续输入降低了观察年龄，却不能把网络、推理、复核和界面响应变成零。</p>
+<div class="note-warn"><b>容易误解：</b>“全双工”是对体验与数据流的概括，不等于已证明模型每个视频帧都做一次完整前向，也不等于任意时刻都能撤销已经派发的鼠标事件。</div>
+<p class="note-links"><a href="https://openai.com/index/computer-using-agent/" target="_blank" rel="noopener">旧 CUA 循环 ↗</a> · <a href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">Skydive 输入方式 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-2">2 延迟账：17× 的点击为何只换来约 5× 的任务速度</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>官方同时给出响应快 17×/26×、OSWorld 2.1 单任务从约 11 分钟降到约 2 分钟，这两组数字为什么并不矛盾？</div>
+<p>设一次动作为“看到新信息并点击”，旧系统的串行时延可写为 \(L_{\rm old}=C+U+I+S+E\)，其中 \(C\) 是采集，\(U\) 是上传，\(I\) 是推理，\(S\) 是安全检查，\(E\) 是执行。新系统仍要支付这些成本，但连续观察使下一项 \(C,U\) 与上一项 \(I,S,E\) 可以重叠，语音的部分理解也能与后续说话重叠。</p>
+<p>整项任务还应加入应用自身的不可压缩等待 \(W\)：网页加载、视频导出、动画、登录和系统对话框都不会因为模型点击更快而同比加速。若旧任务中 Agent 控制时间总和为 \(A\)，应用等待为 \(W\)，控制回路加速倍数为 \(k\)，则</p>
+<p>$$T_{\rm old}=A+W,\qquad T_{\rm new}\ge \frac{A}{k}+W,\qquad \frac{T_{\rm old}}{T_{\rm new}}\le \frac{A+W}{A/k+W}.$$</p>
+<p>当 \(W&gt;0\) 时，任务提速严格小于 \(k\)。<b>推算：</b>假设旧任务 10 秒中控制占 8 秒、应用等待占 2 秒，控制快 16 倍后至少仍需 \(8/16+2=2.5\) 秒，整体只快 4 倍；即使控制瞬时完成，上限也只有 5 倍。这个例子用于解释量级，不能反推 OSWorld 的实际时间构成。</p>
+<p>官方口径也支持这个拆解：响应测试只测“看到新信息到点击”；OSWorld 测完整任务。11/2 的取整商约 5.5，官方概括为 over 5×。准确率只说与同一 Terra 在旧 Computer Use 中相近，未公布 Skydive 的绝对成功率。[官]</p>
+<div class="note-warn"><b>证据边界：</b>17× 与 26× 的官方文字是“response time is faster”，按字面是时延改善倍数；不要把它直接当作所有阶段吞吐量都扩大同一倍数。300 次点击/分钟来自 Hanson Wang 对 TechCrunch 的 Fastest 演示说明，也不是持续任务成功率。[访]</div>
+<p class="note-links"><a href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">官方测速口径 ↗</a> · <a href="https://techcrunch.com/2026/12/14/openais-skydive-offers-high-speed-voice-controlled-computer-use/" target="_blank" rel="noopener">工程师采访 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-3">3 视频流真正解决什么：观察新鲜度、短暂事件与流水积压</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>有了连续视频，模型是否总能基于“当前桌面”点击？要回答它，必须区分画面采集、到达、处理和动作派发四个时刻。</div>
+<p>定义准备执行时刻为 \(t_e\)，所用画面采集时刻为 \(t_c\)，则<b>观察年龄</b>为 \(\Delta=t_e-t_c\)。<b>推算：</b>画面在第 120 ms 改行，新帧于第 160 ms 到达；若第 240 ms 点击，则所用观察年龄是 120 ms，不是拿到帧后的 80 ms。传输那 40 ms 同样让世界继续变化。</p>
+<p>再看流水积压。若每 40 ms 到一帧，而模型处理一帧需 100 ms，则输入速率 \(r=25\) 帧/秒，处理速率 \(\mu=10\) 帧/秒。因为 \(r&gt;\mu\)，若坚持逐帧顺序处理，队列平均会持续增长，第 \(n\) 帧至少要等待约 \(n/\mu\) 的总处理时间，而它只晚 \(n/r\) 被采集；两者之差约 \(n(1/\mu-1/r)=0.06n\) 秒。<b>推算：</b>到第 200 ms 已来 6 帧，却只完成约 2 帧，所以“全部处理”反而让画面越来越旧。</p>
+<p>工程上跳帧能保最新位置，却可能漏掉一闪而过的“保存失败”。因此一个合理复现系统需要两类记忆：最新帧用于空间定位，事件缓存用于保留短暂反馈。OpenAI 没公开其帧率、抽样、队列、丢帧或事件机制，所以这里只能得出设计约束，不能声称 Skydive 正采用某种具体调度器。</p>
+<div class="note-warn"><b>动态界面反例：</b>模型看准第一行货号 K-42 后，表格在点击前重排，坐标即使像素级准确也会写错 A-07。连续视频缩短错误窗口，却不能消除“最后一次定位 → 安全复核 → 鼠标落下”之间的竞争条件。</div>
+</section>
+<section class="note">
+<h3 id="n-4">4 客户端与云端：能重建到哪里，哪里必须停</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>桌面如何被看见、动作如何落到操作系统，以及网上流传的 WebRTC、H.264、多屏拼接细节能否当作官方架构？</div>
+<p>Mac 帮助中心明确要求 Screen Recording 来看屏幕，并另行要求 Accessibility 或 Device Control and Data Access 来点击和输入；语音另需麦克风权限。用户拥有独立鼠标，Skydive 还能用浮层显示指针、图形和文字。动作速度 Deliberate/Balanced/Fast 与模型速度 Default/Fastest 是两个独立设置。[官] 这些事实足以确认“本机采集 + 云端模型 + 本机执行”的系统边界。</p>
+<p>官方还说重建了推理栈和连接模型与电脑的软件；Ryan Hileman 则概括模型、网络、客户端任何一层慢都会拖慢整个系统。[官][访] 但没有公开协议、编码、缓冲区、分辨率、帧率、动作 schema、服务拓扑或容灾状态机。</p>
+<div class="table-wrapper" tabindex="0" role="region" aria-label="Skydive 技术声明的证据等级">
+<table><thead><tr><th>声明</th><th>证据等级</th><th>可以怎样使用</th></tr></thead><tbody>
+<tr><td>连续桌面视频、音频 token、Terra</td><td>官方明确</td><td>作为架构事实</td></tr>
+<tr><td>Mac 录屏与辅助功能权限</td><td>官方明确</td><td>确认本机权限边界</td></tr>
+<tr><td>WebRTC 传输、H.264、多屏主画面加缩略图</td><td>第三方“源码分析”转述，未附可复核仓库或抓包</td><td>列为待验证线索，不进入核心架构</td></tr>
+<tr><td>完全绕过 AXTree，只使用像素</td><td>第三方判断</td><td>不能由“输入视频”推出</td></tr>
+<tr><td>Sky 团队参与合成训练、统一各端 AX 格式</td><td>评论者推测</td><td>没有训练证据，不采用</td></tr>
+</tbody></table></div>
+<p>2025 年 OpenAI 收购 Sky 的 Software Applications Incorporated，官方只说把其“deep macOS integration and product craft”带入 ChatGPT，整个团队加入。Ari Weinstein 后来负责 Frontier Interfaces 并领导 Skydive，能解释产品谱系与 Mac 原生能力来源，却不能证明某个具体类或训练管线被继承。[官][访]</p>
+<div class="note-warn"><b>平替不能充当源码：</b>Freefall、Opensky、Open-Skydive 等项目可以证明“语音 + 屏幕 + 通用模型 + 键鼠执行”能被快速拼装，但它们没有共享 OpenAI 云端权重或私有 harness，不能据此反推出 Skydive 的模型内部、采样策略或延迟来源。</div>
+<p class="note-links"><a href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows" target="_blank" rel="noopener">权限与速度设置 ↗</a> · <a href="https://openai.com/index/openai-acquires-software-applications-incorporated/" target="_blank" rel="noopener">Sky 收购公告 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-5">5 模型与训练：公开事实只到“同一个 Terra，经强化学习训练”</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>Skydive 是新的模型架构、专用小模型，还是同一模型套了更快的执行系统？训练数据与目标又公开了多少？</div>
+<p>系统卡明确写 Skydive 使用 GPT-6.1 Terra；Terra 使用与 GPT-6 Astra 相同类型的数据和训练。Astra 卡只公开“多样化数据集、数据处理与个人信息过滤”，以及推理模型通过强化学习学习先思考、尝试策略和识别错误。[官] 旧 CUA 的历史材料则说明 GUI 模型曾结合视觉与强化学习，通过原始像素和虚拟键鼠形成通用动作空间。[官]</p>
+<p>把这些材料连起来，可以确认 Skydive 的能力根基是多模态感知、长程推理和 GUI 动作训练；不能确认参数量、是否 MoE、视频 tokenizer、跨模态层连接、上下文长度、训练任务分布、奖励函数、RL 算法、模仿学习比例、合成数据生成器或在线数据飞轮。官方还表示 Skydive 应用的数据不用于训练，因此更不能把产品持续监听描述成默认回收音视频训练。</p>
+<p>产品选择在 Default 与 Fastest 间改变速度和成本，说明服务配置会显著影响体验，但公开材料没说明差异来自推理预算、模型变体、并行策略还是其他服务参数。用“双模型分工”“小脑快模型 + 大脑慢模型”解释全部行为没有足够证据。</p>
+<div class="note-warn"><b>可重建边界：</b>我们可以重建动作策略的抽象形式 \(\pi(a_t\mid v_{\le t},x_{\le t},h_t)\)，其中 \(v\) 是视频、\(x\) 是语音或文字、\(h_t\) 是任务历史；但状态 \(h_t\) 如何压缩、是否保存隐状态、重连后如何恢复都未公开。</div>
+<p class="note-links"><a href="https://deploymentsafety.openai.com/gpt-6-astra" target="_blank" rel="noopener">Astra 数据与训练 §2 ↗</a> · <a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" target="_blank" rel="noopener">Terra / Skydive 系统卡 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-6">6 安全栈：快探针筛一遍，低延迟推理系统再复核</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>动作快到每秒数次后，旧的事后审核来不及阻止副作用，OpenAI 如何把检查放到动作之前？</div>
+<p>系统卡披露，生物、网络安全、失配和 auto-review 监控都改为两级：第一层是更快的新 probes，筛出内容或动作；第二层是更低延迟的 reasoning system。它们对所有用户<b>同步</b>运行，所以被标记者可以在响应或动作继续之前被拦截。[官] 对 TechCrunch，安全工程师 Tomer 进一步说第一层检查模型内部激活，并尽可能增大探针以兼顾准确率和实时性。[访]</p>
+<div class="dia"><div class="dia-title">已公开的安全数据流</div><div class="dia-row"><span class="lbl">候选输出</span><div class="dia-track"><span class="dia-seg kv" style="flex:2">一级探针：快速筛选</span><span class="dia-seg w" style="flex:2">二级推理：复核被标记者</span><span class="dia-seg kv" style="flex:1">放行 / 阻断</span></div></div><div class="dia-note">同步是指 flagged 内容可在执行前介入；不表示每个动作都必然进入第二级，也不表示检查能预测界面误点。</div></div>
+<p>第一层 Skydive 电脑数据上的召回率：生物 90.3%、网络 90.2%、失配 82.1%、auto-review 95.2%。第二层离线结果依次为 95.3%、90.3%、99.6%、98.8%。一级生物召回低于旧系统 94.6%，其余接近或超过旧基线。[官]</p>
+<p>这两层不能直接相乘得到生产漏检率，因为第一层使用电脑操作数据，第二层是标准离线评估，而且第二层的条件分布是“被一级标记”的样本。复核还会增加尾延迟。<b>推算：</b>若 100 次动作各付 2 ms 初筛，其中 2 次再付 100 ms，平均增加 4 ms，但第 99 百分位可到 102 ms。复核完成后若不复核目标位置，旧坐标仍可能失效。</p>
+<div class="note-warn"><b>安全不等于正确：</b>把 18 写进错误货号完全可能是合规动作，探针不会仅因业务对象错了就拦截。安全栈处理有害或偏离意图的候选行为，坐标有效性、状态一致性和结果回读仍是执行系统的问题。</div>
+<p class="note-links"><a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" target="_blank" rel="noopener">系统卡 §10.4 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-7">7 对抗测试：减少风险，但没有证明“实时操作已可靠”</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>系统卡的大量红队数字究竟支持多强的结论，又有哪些负面结果被标题掩盖？</div>
+<p>自动红队用两个内部前沿模型生成通用越狱，共进行六次 campaign、4,598 个候选攻击，估计消耗 130,000 A100 等效 GPU 小时，并在开发集与留出集间区分攻击设计和测试。OpenAI 表示已修复所有评为 critical 的已发现越狱，未发现新的成功越狱类别；同时明确结果只覆盖所测任务和配置。[官]</p>
+<p>人工红队由 18 人约 400 小时完成，最初发现 31 项问题。缓解后只复测其中 24 项：6 项完全复现、2 项部分复现、16 项未复现。也就是完全或部分复现共 \(8/24=33.3\%\)（推算）。这些是高强度对抗测试，不是生产事故率，但也不能只引用“16 项未复现”来宣称问题解决。</p>
+<p>对齐测试还存在环境混杂。GUI 文件管理器相较终端提高了发消息摩擦，因此某些“未经授权外部通信”改善可能来自操作路径更难，而非模型价值判断突然提高；官方自己也提出这一解释。Skydive harness 在“未经授权外部沟通”上还有小幅回退。[官]</p>
+<div class="note-warn"><b>不能跨基准拼准确率：</b>OSWorld 2.0 论文报告其他模型和截图 harness 的绝对成功率，不能拿来填补 Skydive 在 OSWorld 2.1 上未公布的数值。OpenAI 的“similar accuracy”只支持新旧 Terra 配置相对比较。</div>
+<p class="note-links"><a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" target="_blank" rel="noopener">系统卡 §10.2、§10.5 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-8">8 社区实测与讨论：速度跨越阈值后，失败也换了形态</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>发布演示之外，真实使用暴露了哪些与架构相符的失败，又有哪些只是缺乏统计意义的故事？</div>
+<p>公开视频汇总记录了 Keynote 长时间停滞、Photopea 曝光编辑失败、DaVinci Resolve 误删音轨、快速 3D 游戏失败、普通国际象棋动作触发安全暂停、短暂重连后上下文丢失等案例。[察] 这些案例不是受控实验，却分别对应精确拖拽、审美判断、目标定位、视觉—动作时延、安全尾延迟和会话恢复等合理瓶颈。</p>
+<p>Hacker News 的大规模讨论则集中在三个系统取舍：语音在开放办公室不如键盘精确且会干扰别人；连续桌面视频扩大隐私暴露；视觉键鼠为没有 API 的长尾软件提供通用性，但成本远高于结构化 API、语义无障碍树或确定性自动化。[察] 这些讨论适合识别设计约束，不适合估计总体用户比例。</p>
+<p>最值得保留的反例是“快并不等于更聪明”。同一 Terra 准确率相近，意味着快速执行把试错循环加快，也让无人监督的错误更快产生外部影响。它最自然的定位是人在场、可持续修正的协作界面，而非默认替代所有后台自动化。</p>
+<div class="note-warn"><b>实测口径：</b>本页未登录付费账号重新运行这些案例，因此把它们作为有来源的第三方观察，不把单次成功或失败当作稳定概率。</div>
+<p class="note-links"><a href="https://news.ycombinator.com/item?id=50895017" target="_blank" rel="noopener">Hacker News 讨论 ↗</a> · <a href="https://damex.digital/blog/openai-skydive-review/" target="_blank" rel="noopener">公开视频与实测汇总 ↗</a></p>
+</section>
+<section class="note">
+<h3 id="n-9">9 若要复现，最小系统应该验证哪些机制</h3>
+<div class="note-ask"><b>这一节要回答的问题：</b>在不知道 OpenAI 私有代码的情况下，怎样把公开原理变成可测的工程方案，同时避免复刻出一个“只会快速乱点”的 Agent？</div>
+<p>最小链路是：桌面与麦克风采集；带采集时间戳的流媒体；可中断的多模态会话；结构化候选动作；同步风险筛选；本机键鼠执行；持续结果观察；覆盖层与人的停止通道。结构化 API 能完成的工作优先走 API，GUI 只覆盖无法结构化访问的长尾。</p>
+<p>动作至少应携带目标语义、观察时间戳和指令版本。下面是本页设计的控制伪代码，不是 OpenAI 源码：</p>
+<pre><code class="lang-text">plan = (target=K-42, before=12, after=18, revision=7, frame_time=120ms)
+on_user_correction(16): revision += 1
+on_dispatch(plan):
+    if stopped or plan.revision != current_revision: CANCEL
+    target = locate_again(plan.target)
+    if ambiguous(target) or target.value != plan.before: PAUSE
+    run_safety_check(plan)
+    if stopped or view_changed_after(plan.frame_time): REPLAN
+    act_once(target, plan.after)
+    if read_back(plan.target) != plan.after: VERIFY</code></pre>
+<p>评估时使用同一个单调时钟记录采集、到达、决策完成、复核结束、事件派发和结果可见。除了端到端成功率，还要分别看 p50/p95/p99 延迟、派发时观察年龄、过期计划取消率、错误目标动作率、回读失败率、安全误阻断率和重连后的任务恢复率。这样才能知道改善来自哪里。</p>
+<div class="note-warn"><b>最后验证的边界：</b>点击前重新定位只能缩短竞争窗口，不能让 GUI 更新变原子。若应用支持条件更新，就把记录 ID 和预期版本交给应用事务；只有像素和键鼠时，写后还要检查目标与相邻可能误中的对象。</div>
+</section>
+<section class="note">
+<h3 id="n-impact">后来怎么样了：从 Mac 首发走向 Windows，核心开放问题仍在</h3>
+<p>Skydive 于 2026-12-14 首先在 Mac 推出，OpenAI 于 12 月 18 日更新公告，Windows 版已经可用。假日促销还向符合条件的 Plus 和 Business Standard 用户提供每周最多 60 分钟 Default 体验，截止规则以官方帮助中心为准。[官]</p>
+<p>短期看，Skydive 把“模型之外的网络、客户端、权限、安全与人机协同”推到了产品能力中心。长期仍有四个开放问题：连续视觉上下文怎样压缩而不丢短暂事件；动作怎样在动态 GUI 中获得事务性；流式会话怎样可靠恢复；隐私遮蔽、端侧推理和结构化接口怎样与通用视觉操作组合。</p>
+</section>
+</div>
+<h2 id="authors">团队与产品谱系</h2>
+<div class="author-cards">
+<div class="author-card"><b>Ari Weinstein</b><div class="aff">OpenAI Frontier Interfaces 负责人；Software Applications Incorporated 联合创始人、前 CEO</div>曾联合创办 Workflow；OpenAI 收购 Sky 团队后加入，并在发布前简报中领导介绍 Skydive。来源为官方收购公告与 VentureBeat 简报报道。</div>
+<div class="author-card"><b>Ryan Hileman / Hanson Wang / Tomer</b><div class="aff">Skydive 产品工程、研究与安全团队</div>分别向 TechCrunch 解释端到端速度约束、Fastest 点击速度与实时两级安全栈。公开资料不足以列出完整作者名单或个人贡献排序。</div>
+</div>
+<h2 id="impact">影响力与证据总表</h2>
+<ul>
+<li><b>产品</b>：从 Mac 扩展到 Windows，连续视频与语音成为本地桌面 Agent 的产品形态。</li>
+<li><b>性能</b>：官方同模型对照显示响应 17×/26× 改善，OSWorld 2.1 完整任务约 11 → 2 分钟，准确率相近但绝对值未公布。</li>
+<li><b>安全</b>：同步两级监控证明低延迟 safeguards 可以进入动作路径；红队仍有完全和部分复现项。</li>
+<li><b>开放边界</b>：无官方源码、模型架构细节、训练配方、帧率、协议、动作 schema 或服务拓扑。本页没有把这些空白填成“事实”。</li>
+</ul>
+<h2 id="more">延伸阅读</h2>
+<ul>
+<li><a href="minimax-code.html">MiniMax Code：Agent Harness 如何改变 token 成本与执行效率</a></li>
+<li><a href="https://arxiv.org/html/2606.29537v2" target="_blank" rel="noopener">OSWorld 2.0：长程、动态、跨应用桌面任务为什么仍然困难 ↗</a></li>
+<li><a href="../index.html">返回论文书架</a></li>
+</ul>
+<p class="license-note">本页为本站独立中文研究笔记。官方架构示意图取自 <a href="https://openai.com/index/meet-skydive/" target="_blank" rel="noopener">Meet Skydive</a>，原页面未单独标注图片许可；其余框图为本站依据公开功能关系绘制，不是私有实现复原。数字与结论以来源为准，第三方观察和本站推算均已标注。</p>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 系统精读</footer>
+</body>
+</html>

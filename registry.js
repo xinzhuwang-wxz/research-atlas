@@ -699,7 +699,7 @@ window.ATLAS_REGISTRY = {
       "status": "papers-only",
       "page": "index.html",
       "summary": "研究模型之外的执行环境：工具发现、程序调用、上下文与前缀、任务协调、人的注意力，以及技能和插件的复用成本。",
-      "reading_order": ["minimax-code"],
+      "reading_order": ["minimax-code", "skydive"],
       "lanes": [],
       "milestones": [],
       "compare_fields": []
@@ -6127,6 +6127,27 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/minimax-code.html",
       "tldr": "同一 M4 在八个编码 harness 上呈现近三倍 token 成本差。报告用 Token、Attention、Leverage 三层效率组织工具检索、程序调用、前缀窗口、压缩、Bunny 协调与能力复用；本页推导全部 18 条公式，并沿固定 commit 精读核心源码与实验边界。",
       "tags": ["编码 Agent", "Harness", "Tool Search", "PTC", "Bunny", "效率评测", "源码精读"]
+    },
+    {
+      "id": "skydive",
+      "track": "agent-harness",
+      "kind": "paper",
+      "lane": "",
+      "title": "OpenAI Skydive",
+      "full_title": "Meet Skydive: Real-Time Computer Use in ChatGPT",
+      "authors": ["OpenAI Skydive Team"],
+      "org": "OpenAI",
+      "date": "2026-12",
+      "venue": "OpenAI 产品技术说明与系统卡（2026-12）",
+      "links": [
+        { "label": "官方发布", "url": "https://openai.com/index/meet-skydive/" },
+        { "label": "系统卡附录", "url": "https://deploymentsafety.openai.com/gpt-6-1-terra/skydive" },
+        { "label": "使用与数据说明", "url": "https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows" }
+      ],
+      "page": "papers/skydive.html",
+      "reading": "papers/skydive.html",
+      "tldr": "Skydive 用连续桌面视频和原生音频流替代逐次截图，把感知、语音、推理、执行与安全复核重叠起来。本页按证据等级重建其系统闭环，验算延迟收益与陈旧观察风险，并明确云端模型和训练配方的公开边界。",
+      "tags": ["Computer Use", "实时多模态", "全双工", "Agent Harness", "系统安全", "证据重建"]
     },
     {
       "id": "abot-world-0-5",

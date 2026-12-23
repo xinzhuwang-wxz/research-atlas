@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="460" viewBox="0 0 1080 460" role="img" aria-labelledby="title desc">
+<title id="title">一次桌面点击的观察年龄</title>
+<desc id="desc">画面在120毫秒采集，160毫秒到达模型，经过推理和安全复核后在240毫秒点击，观察年龄为120毫秒。</desc>
+<rect width="1080" height="460" rx="24" fill="#f4f7fb"/>
+<text x="56" y="62" font-family="Arial, PingFang SC, sans-serif" font-size="30" font-weight="700" fill="#172033">观察年龄：从画面采集算到动作派发</text>
+<text x="56" y="100" font-family="Arial, PingFang SC, sans-serif" font-size="19" fill="#64748b">本站推算示例 · 单位：毫秒</text>
+<line x1="110" y1="240" x2="970" y2="240" stroke="#b8c4d4" stroke-width="8" stroke-linecap="round"/>
+<line x1="340" y1="240" x2="780" y2="240" stroke="#3578e5" stroke-width="12" stroke-linecap="round"/>
+<g font-family="Arial, PingFang SC, sans-serif" text-anchor="middle">
+<circle cx="340" cy="240" r="18" fill="#3578e5"/><text x="340" y="194" font-size="22" font-weight="700" fill="#172033">120 ms</text><text x="340" y="294" font-size="21" fill="#172033">画面采集</text><text x="340" y="324" font-size="18" fill="#64748b">表格在此刻换行</text>
+<circle cx="480" cy="240" r="18" fill="#55a8a0"/><text x="480" y="194" font-size="22" font-weight="700" fill="#172033">160 ms</text><text x="480" y="294" font-size="21" fill="#172033">模型收到</text><text x="480" y="324" font-size="18" fill="#64748b">传输耗时 40 ms</text>
+<circle cx="780" cy="240" r="18" fill="#ec8a3b"/><text x="780" y="194" font-size="22" font-weight="700" fill="#172033">240 ms</text><text x="780" y="294" font-size="21" fill="#172033">点击派发</text><text x="780" y="324" font-size="18" fill="#64748b">复核后仍需核对目标</text>
+</g>
+<rect x="346" y="366" width="428" height="52" rx="26" fill="#e2ecfd"/>
+<text x="560" y="400" text-anchor="middle" font-family="Arial, PingFang SC, sans-serif" font-size="23" font-weight="700" fill="#245daf">观察年龄 Δ = 240 − 120 = 120 ms</text>
+</svg>
