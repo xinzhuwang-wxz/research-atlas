@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>OpenVLA 精读</title>
+<meta name="description" content="OpenVLA 把机械臂的一步动作写成七个词元，让看图问答模型学会控制夹爪。沿源码验算一次位移，再看数据清洗和控制频率如何改变真机成绩。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+
+<style>.ovcode{overflow:auto;white-space:pre;max-width:100%;font-size:.84em}.ovcode span:before{content:attr(data-ln);display:inline-block;width:4ch;margin-right:1em;opacity:.6;text-align:right;user-select:none}.ovsrc{overflow-wrap:anywhere;font-size:.85em}#notes-body h4{scroll-margin-top:85px;font-size:1.12em}</style></head>
+
+<body data-root="../" data-page-kind="reading" data-track="robotics-systems" data-node="openvla">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head">
+  <div class="kicker">论文精读 · 机器人系统 · CoRL 2024</div>
+  <h1>OpenVLA 如何把一句指令变成机械臂的下一步动作</h1>
+  <p class="en-title">OpenVLA: An Open-Source Vision-Language-Action Model</p>
+  <div class="paper-authors">Moo Jin Kim<sup>∗,1</sup>，Karl Pertsch<sup>∗,1,2</sup>，Siddharth Karamcheti<sup>∗,1,3</sup>，Ted Xiao<sup>4</sup>，Ashwin Balakrishna<sup>3</sup>，Suraj Nair<sup>3</sup>，Rafael Rafailov<sup>1</sup>，Ethan Foster<sup>1</sup>，Grace Lam，Pannag Sanketi<sup>4</sup>，Quan Vuong<sup>5,†</sup>，Thomas Kollar<sup>3</sup>，Benjamin Burchfiel<sup>3</sup>，Russ Tedrake<sup>3,6</sup>，Dorsa Sadigh<sup>1</sup>，Sergey Levine<sup>2</sup>，Percy Liang<sup>1</sup>，Chelsea Finn<sup>1</sup></div>
+  <div class="paper-affil">¹ Stanford University　² UC Berkeley　³ Toyota Research Institute　⁴ Google Deepmind　⁵ Physical Intelligence　⁶ MIT　∗ 共同贡献　† 部分工作完成于 Google Deepmind</div>
+  <div class="paper-pills">
+    <a class="pill" href="https://arxiv.org/abs/2406.09246" target="_blank" rel="noopener">arXiv 2406.09246 ↗</a>
+    <a class="pill" href="https://proceedings.mlr.press/v270/kim25c.html" target="_blank" rel="noopener">CoRL 2024 ↗</a>
+    <a class="pill" href="https://github.com/openvla/openvla" target="_blank" rel="noopener">Code ↗</a>
+
+  </div>
+
+  <div class="paper-stats" data-stats></div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">这部分按论文的章节顺序，用本站自己的话把整篇论文从头讲一遍。读懂某个概念需要的背景知识，会在第一次用到它之前单独讲清楚（青色框）。每个结论都尽量说出“因为什么、所以什么”。标“推算”的数字是本站根据论文数据算出来的，不是论文原话。每节末尾有英文原文的链接。</p>
+<div id="notes-body">
+
+<section class="note"><h3 id="n-0">0 导读｜夹爪已经对准茄子，为什么还要再看一眼？</h3><div class="note-ask">桌上有茄子和红瓶。听到“把茄子放进锅里”，模型即使能准确说出茄子在哪儿，又怎样知道此刻该平移、下降，还是合拢夹爪？</div><div class="note-pre">把人遥操作机械臂的录像逐帧暂停。每个时刻都能配上当时发出的控制命令。整段记录叫一条示范轨迹，学着从观察和指令选择命令的函数叫策略。</div>
+<p>把镜头停在夹爪正要碰到茄子的那一帧。向下多走一点可能推开茄子，提前合拢又会抓空。OpenVLA 把这个连续控制问题交给一个学过看图问答的模型。它每次写出七个符号，前三个管平移，接着三个管旋转，最后一个管夹爪。控制器接收这一步，下一张图再告诉模型茄子有没有滑动。</p>
+<figure class="paper-fig" id="fig1"><div class="imgs one"><a href="openvla/fig/openvla_teaser.png"><img src="openvla/fig/openvla_teaser.png" alt="从左侧的 97 万条示范沿箭头读到右边。中间的循环表示用机器人数据更新模"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S0.F1">原文图 1</a>。怎么看？</b>从左侧的 97 万条示范沿箭头读到右边。中间的循环表示用机器人数据更新模型，右边的回路表示执行后重新观察。下方照片展示不同平台，右下图例列出公开材料。</figcaption></figure>
+<p>读完可以做三件事。沿<a href="#fig2">图 2</a>画出一张图怎样进入语言模型，亲手把 <a href="#bins">0.010 的位移编码再还原</a>，再用<a href="#direct">两个真机平台的得分</a>复算摘要的 16.5 个百分点。最后试着解释，为什么把权重压到 8 位反而可能比 4 位更容易抓空。</p>
+<div class="note-warn">七个符号合成同一时刻的一条命令。若把它们当成未来七步，就会把推理速度高估七倍。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S0.F1">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-1">1 引言｜机器人的示范能教会它认多少种东西？</h3><div class="note-ask">把训练时的茄子换个位置，机械臂还能抓住。旁边再放一个红瓶，策略为什么可能抓错？</div><div class="note-pre">固定场景里，如果示范者每次都抓离手最近的物体，模仿者照着距离选就能得高分。只有保持画面相同、交换指令里的目标，才能检验语言是否真正改变动作。这叫语言落地。</div>
+<p>重新采集一条示范要有人布置桌面、操纵机械臂、恢复现场。互联网图片已经提供了大量关于外观和名称的经验。作者希望把昂贵的示范用在另一个问题上，即看清目标之后，动作怎样随目标的位置和朝向改变。</p>
+<p>RT‑2 已经展示了可行性，但只有远程查询接口的研究者很难试验“删掉每段开头的静止动作会怎样”。OpenVLA 因而同时交付权重、数据配方、训练与适配代码。附录 C 恰好展示了只有查询权限时能怎样补救，以及这种补救留下了什么差距。</p>
+<div class="note-warn">开放范围从已有视觉和语言权重开始。原文脚注 1 说明，上游组件的完整预训练数据与训练代码仍有缺口。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S1">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-2">2 相关工作｜让模型说出计划，还是直接写动作？</h3><div class="note-ask">计划里写着“拿起茄子”，但夹爪离目标还差一小段。已有系统把这段距离交给谁处理？</div><div class="note-pre">语言模型每次从一个编号表里选下一个符号，称为词元。把图像切成小块，每块也变成一个向量，就能让文字位置读取这些向量。能这样看图作答的模型叫视觉语言模型（VLM）。</div>
+<p>模块化系统可以让 VLM 选“抓取”技能，具体移动由已有控制器负责。这样容易复用成熟技能，但技能库里没有的动作很难靠改计划补上。Octo 则把预训练组件与新初始化的策略组件一起训练，方便更换输入或输出接口。</p>
+<p>OpenVLA 继承 RT‑2 的做法，让原有词表直接承担动作输出，形成视觉、语言到动作的模型（VLA）。好处是图像和指令在预训练阶段已经彼此对齐，仍能沿用训练语言模型的工具。代价是相距一毫米与一米的两个错误，在分类目标里都可能只算一次猜错。</p>
+<div class="note-warn">与 Octo 比较时，训练数据、预训练历史和模型大小都在变。想单独判断视觉分支的收益，要到附录 D 看更窄的对照。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S2">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-3">3 OpenVLA 模型｜一张图如何生成七个编号</h3><div class="note-ask">如果语言模型原来只能接收文字向量、输出词表编号，那么图像从哪里接进去，连续位移又怎样从编号里取回来？</div><div class="note-pre">把输入排成一张表。每行代表一个位置，每列代表一个特征。横向拼接保留位置数，纵向拼接增加位置数。下文形状依次写批量、位置数、特征宽度，像素则按批量、通道、高、宽排列。</div>
+<figure class="paper-fig" id="fig2"><div class="imgs one"><a href="openvla/fig/openvla_model.png"><img src="openvla/fig/openvla_model.png" alt="左下黄色 DINOv2 与蓝色 SigLIP 处理同一帧。灰色投影器把两"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S3.F2">原文图 2</a>。怎么看？</b>左下黄色 DINOv2 与蓝色 SigLIP 处理同一帧。灰色投影器把两路特征送到语言模型，绿色路径送入问题。右上紫色编号经解码器还原成一条动作。依次对照<a href="#vision">双分支与投影</a>、<a href="#fusion">序列拼接</a>、<a href="#decode">生成与还原</a>。</figcaption></figure>
+<p>以下核对 <a href="https://github.com/openvla/openvla/tree/c8f03f48af692657d3060c19588038c7220e9af9">openvla/openvla · main · c8f03f48af69</a>（MIT，2026-12-28）和 <a href="https://huggingface.co/openvla/openvla-7b/blob/47a0ec7fc4ec123775a391911046cf33cf9ed83f/config.json">openvla-7b 发布配置</a>。先跟 Hugging Face 推理路径，再回到原生训练器。源码按固定版本静态核读，未下载模型权重或运行 GPU 和真机。</p>
+<h4 id="vision">3.1 图 2 左侧｜同一个位置，保留两种线索</h4>
+<p>Prismatic 已经用约一百万条图文和纯文本样本适配过视觉与语言组件。SigLIP 的图文训练有助于关联“茄子”这个词，DINOv2 的图像特征能补充形状和局部位置。若只保留整图摘要，知道画面里有茄子依然很难判断夹爪应该向哪边移。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/processing_prismatic.py#L134-L143">processing_prismatic.py · L134–143</a></div><pre class="ovcode"><code><span data-ln="134">        imgs_t = []</span>
+<span data-ln="135">        for idx in range(len(self.input_sizes)):</span>
+<span data-ln="136">            img_idx = TVF.resize(img, **self.tvf_resize_params[idx])</span>
+<span data-ln="137">            img_idx = TVF.center_crop(img_idx, **self.tvf_crop_params[idx])</span>
+<span data-ln="138">            img_idx_t = TVF.to_tensor(img_idx)</span>
+<span data-ln="139">            img_idx_t = TVF.normalize(img_idx_t, **self.tvf_normalize_params[idx])</span>
+<span data-ln="140">            imgs_t.append(img_idx_t)</span>
+<span data-ln="141"></span>
+<span data-ln="142">        # [Contract] `imgs_t` is a list of Tensors of shape [3, input_size, input_size]; stack along dim = 0</span>
+<span data-ln="143">        img_t = torch.vstack(imgs_t)</span></code></pre>
+<p>处理器按两个视觉网络各自的参数缩放、裁剪、转张量并标准化。发布配置采用 resize-naive，两路都是 224 像素。垂直堆叠在通道轴上产生 6×224×224，加批量后是 [1,6,224,224]。六个通道来自同一摄像头。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L236-L250">modeling_prismatic.py · L236–250</a></div><pre class="ovcode"><code><span data-ln="236">        self.vision_backbone = PrismaticVisionBackbone(</span>
+<span data-ln="237">            config.use_fused_vision_backbone, config.image_sizes, config.timm_model_ids, config.timm_override_act_layers</span>
+<span data-ln="238">        )</span>
+<span data-ln="239"></span>
+<span data-ln="240">        # Create Multimodal Projector</span>
+<span data-ln="241">        self.projector = PrismaticProjector(</span>
+<span data-ln="242">            config.use_fused_vision_backbone,</span>
+<span data-ln="243">            vision_dim=self.vision_backbone.embed_dim,</span>
+<span data-ln="244">            llm_dim=config.text_config.hidden_size,</span>
+<span data-ln="245">        )</span>
+<span data-ln="246"></span>
+<span data-ln="247">        # Instantiate LLM Backbone</span>
+<span data-ln="248">        self.language_model = AutoModelForCausalLM.from_config(</span>
+<span data-ln="249">            config.text_config, attn_implementation=config._attn_implementation</span>
+<span data-ln="250">        )</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L85-L88">modeling_prismatic.py · L85–88</a></div><pre class="ovcode"><code><span data-ln="85">        self.featurizer.forward = unpack_tuple(</span>
+<span data-ln="86">            partial(self.featurizer.get_intermediate_layers, n={len(self.featurizer.blocks) - 2})</span>
+<span data-ln="87">        )</span>
+<span data-ln="88">        self.embed_dim = self.featurizer.embed_dim</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L99-L102">modeling_prismatic.py · L99–102</a></div><pre class="ovcode"><code><span data-ln="99">            self.fused_featurizer.forward = unpack_tuple(</span>
+<span data-ln="100">                partial(self.fused_featurizer.get_intermediate_layers, n={len(self.fused_featurizer.blocks) - 2})</span>
+<span data-ln="101">            )</span>
+<span data-ln="102">            self.embed_dim += self.fused_featurizer.embed_dim</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L120-L123">modeling_prismatic.py · L120–123</a></div><pre class="ovcode"><code><span data-ln="120">        img, img_fused = torch.split(pixel_values, [3, 3], dim=1)</span>
+<span data-ln="121">        patches, patches_fused = self.featurizer(img), self.fused_featurizer(img_fused)</span>
+<span data-ln="122"></span>
+<span data-ln="123">        return torch.cat([patches, patches_fused], dim=2)</span></code></pre>
+<p>构造器先按配置创建两个视觉网络，再把它们的总宽度和语言隐藏宽度交给投影器，最后实例化因果语言模型。两个 forward 都改为取倒数第二层的图块输出。120 行沿通道拆开两份 RGB，123 行沿特征轴拼回。</p>
+<p>推算：每边 224÷14＝16 块，所以两路分别得到 [1,256,1024] 和 [1,256,1152]。第 37 行只和另一支第 37 行并排，结果是 [1,256,2176]。如果沿位置轴排两遍，模型还得自己寻找配对关系，而且序列更长。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L139-L144">modeling_prismatic.py · L139–144</a></div><pre class="ovcode"><code><span data-ln="139">            initial_projection_dim = 4 * vision_dim</span>
+<span data-ln="140">            self.fc1 = nn.Linear(self.vision_dim, initial_projection_dim, bias=True)</span>
+<span data-ln="141">            self.fc2 = nn.Linear(initial_projection_dim, self.llm_dim, bias=True)</span>
+<span data-ln="142">            self.fc3 = nn.Linear(self.llm_dim, self.llm_dim, bias=True)</span>
+<span data-ln="143">            self.act_fn1 = nn.GELU()</span>
+<span data-ln="144">            self.act_fn2 = nn.GELU()</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L152-L156">modeling_prismatic.py · L152–156</a></div><pre class="ovcode"><code><span data-ln="152">            projected_features = self.fc1(img_patches)</span>
+<span data-ln="153">            projected_features = self.act_fn1(projected_features)</span>
+<span data-ln="154">            projected_features = self.fc2(projected_features)</span>
+<span data-ln="155">            projected_features = self.act_fn2(projected_features)</span>
+<span data-ln="156">            projected_features = self.fc3(projected_features)</span></code></pre>
+<p>论文 §3.1 笼统写两层 MLP。代码里单分支用两个线性层，发布版打开融合开关，实际走三个线性层。推算每个位置先从 2176 扩至 8704，经 GELU 非线性变换后压到 4096，再经 GELU 和一次 4096 到 4096 的映射。图中投影器只改列数，256 个位置完整保留。</p>
+<h4 id="fusion">图 2 中部｜文字在哪里读到图像</h4>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L366-L369">modeling_prismatic.py · L366–369</a></div><pre class="ovcode"><code><span data-ln="366">            patch_features = self.vision_backbone(pixel_values)</span>
+<span data-ln="367"></span>
+<span data-ln="368">            # Projection Logic =&gt;&gt; Update Attention Mask</span>
+<span data-ln="369">            projected_patch_embeddings = self.projector(patch_features)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L380-L391">modeling_prismatic.py · L380–391</a></div><pre class="ovcode"><code><span data-ln="380">            input_embeddings = self.get_input_embeddings()(input_ids)</span>
+<span data-ln="381"></span>
+<span data-ln="382">            # Build Multimodal Embeddings &amp; Attention Mask =&gt;&gt; Prismatic defaults to inserting after &lt;BOS&gt; token (1:)</span>
+<span data-ln="383">            multimodal_embeddings = torch.cat(</span>
+<span data-ln="384">                [input_embeddings[:, :1, :], projected_patch_embeddings, input_embeddings[:, 1:, :]], dim=1</span>
+<span data-ln="385">            )</span>
+<span data-ln="386">            multimodal_attention_mask = None</span>
+<span data-ln="387">            if attention_mask is not None:</span>
+<span data-ln="388">                multimodal_attention_mask = torch.cat(</span>
+<span data-ln="389">                    [attention_mask[:, :1], projected_patch_attention_mask, attention_mask[:, 1:]], dim=1</span>
+<span data-ln="390">                )</span>
+<span data-ln="391"></span></code></pre>
+<p>先查文字编号得到词向量，再把图块插到开头标记 BOS 之后。注意力掩码也插入同样多的有效位置，保证模型能读图。推算若包含 BOS 和末尾空白的提示共 20 个词元，首轮输入就是 [1,276,4096]。最后一个位置能看见前面的 256 块图及整句指令。</p>
+<p>这里的因果限制指每个位置只能使用自己和前面的位置。图像已在视觉网络中交换过空间信息，进入语言网络后与文字共用自注意力，没有单独的跨模态注意力层。下面按发布配置所列 Transformers 4.40.1 展开一层。</p>
+<div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L738-L757">modeling_llama.py · L738–757</a></div><pre class="ovcode"><code><span data-ln="738">        hidden_states = self.input_layernorm(hidden_states)</span>
+<span data-ln="739"></span>
+<span data-ln="740">        # Self Attention</span>
+<span data-ln="741">        hidden_states, self_attn_weights, present_key_value = self.self_attn(</span>
+<span data-ln="742">            hidden_states=hidden_states,</span>
+<span data-ln="743">            attention_mask=attention_mask,</span>
+<span data-ln="744">            position_ids=position_ids,</span>
+<span data-ln="745">            past_key_value=past_key_value,</span>
+<span data-ln="746">            output_attentions=output_attentions,</span>
+<span data-ln="747">            use_cache=use_cache,</span>
+<span data-ln="748">            cache_position=cache_position,</span>
+<span data-ln="749">            **kwargs,</span>
+<span data-ln="750">        )</span>
+<span data-ln="751">        hidden_states = residual + hidden_states</span>
+<span data-ln="752"></span>
+<span data-ln="753">        # Fully Connected</span>
+<span data-ln="754">        residual = hidden_states</span>
+<span data-ln="755">        hidden_states = self.post_attention_layernorm(hidden_states)</span>
+<span data-ln="756">        hidden_states = self.mlp(hidden_states)</span>
+<span data-ln="757">        hidden_states = residual + hidden_states</span></code></pre>
+<p>每个位置是一行。先把各行按均方根归一化。注意力用当前行的查询同可见各行的键比较，按相关性加权读取值。751 行把结果加回原输入，保留原有信息。754 行保存这份新结果，再归一化，逐位置经过门控前馈网络，最后第二次相加。两次相加都保持 4096 列，下一层才能接着读。</p>
+<h4 id="bins">3.2 图 2 右侧｜把 0.010 变成 31826</h4>
+<p>极少数大位移会拉宽等分区间，使常见的小动作挤进同一档。作者按数据集和维度分别取第 1、第 99 百分位作下限 L 和上限 H。以发布配置 bridge_orig 第一维为例，两端约为 −0.02872725 与 0.02830968，实际最小、最大值却约为 −0.401 和 0.417。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/rlds/utils/data_utils.py#L81-L93">data_utils.py · L81–93</a></div><pre class="ovcode"><code><span data-ln="81">            elif normalization_type == NormalizationType.BOUNDS_Q99:</span>
+<span data-ln="82">                low = metadata[key][&quot;q01&quot;]</span>
+<span data-ln="83">                high = metadata[key][&quot;q99&quot;]</span>
+<span data-ln="84">            mask = metadata[key].get(&quot;mask&quot;, tf.ones_like(metadata[key][&quot;min&quot;], dtype=tf.bool))</span>
+<span data-ln="85">            traj = dl.transforms.selective_tree_map(</span>
+<span data-ln="86">                traj,</span>
+<span data-ln="87">                match=lambda k, _: k == traj_key,</span>
+<span data-ln="88">                map_fn=lambda x: tf.where(</span>
+<span data-ln="89">                    mask,</span>
+<span data-ln="90">                    tf.clip_by_value(2 * (x - low) / (high - low + 1e-8) - 1, -1, 1),</span>
+<span data-ln="91">                    x,</span>
+<span data-ln="92">                ),</span>
+<span data-ln="93">            )</span></code></pre>
+<p>推算：先减去下限把左端移到零，再除以跨度得到相对位置。乘二后减一，就把单位区间搬到两端为 −1 和 1 的区间。代码在分母加微量防止除零，并把越界值截到最近端点。未启用的维度直接透传，常量维另行置零。$$u=\operatorname{clip}\left(2\frac{x-L}{H-L+10^{-8}}-1,-1,1\right).$$代入 x＝0.010，得到 u≈0.357971。Bridge 的最后一维夹爪跳过这一步缩放，仍参与后面的离散化。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/action_tokenizer.py#L31-L32">action_tokenizer.py · L31–32</a></div><pre class="ovcode"><code><span data-ln="31">        self.bins = np.linspace(min_action, max_action, self.n_bins)</span>
+<span data-ln="32">        self.bin_centers = (self.bins[:-1] + self.bins[1:]) / 2.0</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/action_tokenizer.py#L40-L45">action_tokenizer.py · L40–45</a></div><pre class="ovcode"><code><span data-ln="40">        action = np.clip(action, a_min=float(self.min_action), a_max=float(self.max_action))</span>
+<span data-ln="41">        discretized_action = np.digitize(action, self.bins)</span>
+<span data-ln="42"></span>
+<span data-ln="43">        # Handle single element vs. batch</span>
+<span data-ln="44">        if len(discretized_action.shape) == 1:</span>
+<span data-ln="45">            return self.tokenizer.decode(list(self.tokenizer.vocab_size - discretized_action))</span></code></pre>
+<p>论文说每维 256 档。实现用 linspace 连同两端取 256 个点，中间只有 255 段。从 −1 出发，每次前进 2/255，所以第 j 个边界是 \(b_j=-1+2j/255\)。给 u 加一再除以步长，得到它走过的段数。对内部点向下取整，digitize 再给出从 1 开始的编号。</p>
+<p>推算：\((u+1)255/2≈173.141\)，落在第 173 和 174 号边界之间，返回 174。Llama 原词表有 32000 项，倒着取号得到 32000−174＝31826。45 行先把编号转回字符串，后面才能和提示拼成训练样本。这样可以借用词表尾部的低频符号，绕开预留特殊符号只有 100 个的限制。</p>
+<h4 id="decode">反向验算｜为什么最后两个编号落到同一个位置</h4>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L495-L504">modeling_prismatic.py · L495–504</a></div><pre class="ovcode"><code><span data-ln="495">    def __init__(self, config: OpenVLAConfig) -&gt; None:</span>
+<span data-ln="496">        super().__init__(config)</span>
+<span data-ln="497">        self.norm_stats = config.norm_stats</span>
+<span data-ln="498"></span>
+<span data-ln="499">        # Compute action bins</span>
+<span data-ln="500">        self.bins = np.linspace(-1, 1, config.n_action_bins)</span>
+<span data-ln="501">        self.bin_centers = (self.bins[:-1] + self.bins[1:]) / 2.0</span>
+<span data-ln="502"></span>
+<span data-ln="503">        # Compute vocab size for de-tokenization -- revert added &quot;multiple of&quot;</span>
+<span data-ln="504">        self.vocab_size = self.config.text_config.vocab_size - self.config.pad_to_multiple_of</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L521-L536">modeling_prismatic.py · L521–536</a></div><pre class="ovcode"><code><span data-ln="521">        predicted_action_token_ids = generated_ids[0, -self.get_action_dim(unnorm_key) :].cpu().numpy()</span>
+<span data-ln="522">        discretized_actions = self.vocab_size - predicted_action_token_ids</span>
+<span data-ln="523">        discretized_actions = np.clip(discretized_actions - 1, a_min=0, a_max=self.bin_centers.shape[0] - 1)</span>
+<span data-ln="524">        normalized_actions = self.bin_centers[discretized_actions]</span>
+<span data-ln="525"></span>
+<span data-ln="526">        # Unnormalize actions</span>
+<span data-ln="527">        action_norm_stats = self.get_action_stats(unnorm_key)</span>
+<span data-ln="528">        mask = action_norm_stats.get(&quot;mask&quot;, np.ones_like(action_norm_stats[&quot;q01&quot;], dtype=bool))</span>
+<span data-ln="529">        action_high, action_low = np.array(action_norm_stats[&quot;q99&quot;]), np.array(action_norm_stats[&quot;q01&quot;])</span>
+<span data-ln="530">        actions = np.where(</span>
+<span data-ln="531">            mask,</span>
+<span data-ln="532">            0.5 * (normalized_actions + 1) * (action_high - action_low) + action_low,</span>
+<span data-ln="533">            normalized_actions,</span>
+<span data-ln="534">        )</span>
+<span data-ln="535"></span>
+<span data-ln="536">        return actions</span></code></pre>
+<p>模型输出层补齐到 32064，504 行先扣掉 64。用 32000 减去 31826 得到 174，再减一回到下标 173。中心是两端的平均，所以 \(c_j=(b_j+b_{j+1})/2=-1+(2j+1)/255\)。反解上面的缩放，先加一再除二，乘跨度后移回下限。忽略训练时的微量项，得到</p>
+<p>$$\hat x=L+\frac{c_j+1}{2}(H-L)=L+\frac{j+0.5}{255}(H-L).$$推算代入 j＝173 得 0.01008023，误差约 0.00008023。区间内舍入到中心的误差至多半格，约 0.000112。区间外的动作已经被截断，这个界随之失效。</p>
+<p>取 u＝1，digitize 返回 256，对应 ID 31744。减一得到 255，但中心数组最大下标是 254，所以裁到 254。ID 31745 也落在这里。反过来，如果误生成普通低编号词元，裁剪同样可能给出端点附近的动作。因此检查输出是否合法，要在裁剪前看编号。</p>
+<h4 id="data">3.3 先让不同机械臂回答同一种问题</h4>
+<p>Open X-Embodiment（OpenX）当时汇集了 70 多个数据集、超过两百万条轨迹。若一段录像给的是关节角，另一段给的是手在空间里的位移，同一个编号就有两种含义。作者筛出有第三人称镜头、单臂、末端控制的操作记录，再沿用 Octo 的思路提高多样场景的采样权重。最终使用约 97 万条轨迹。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/datasets.py#L92-L105">datasets.py · L92–105</a></div><pre class="ovcode"><code><span data-ln="92">        per_dataset_kwargs, weights = get_oxe_dataset_kwargs_and_weights(</span>
+<span data-ln="93">            self.data_root_dir,</span>
+<span data-ln="94">            mixture_spec,</span>
+<span data-ln="95">            load_camera_views=(&quot;primary&quot;,),</span>
+<span data-ln="96">            load_depth=False,</span>
+<span data-ln="97">            load_proprio=False,</span>
+<span data-ln="98">            load_language=True,</span>
+<span data-ln="99">            action_proprio_normalization_type=NormalizationType.BOUNDS_Q99,</span>
+<span data-ln="100">        )</span>
+<span data-ln="101">        rlds_config = dict(</span>
+<span data-ln="102">            traj_transform_kwargs=dict(</span>
+<span data-ln="103">                window_size=1,                                      # If we wanted to feed / predict more than one step</span>
+<span data-ln="104">                future_action_window_size=0,                        # For action chunking</span>
+<span data-ln="105">                skip_unlabeled=True,                                # Skip trajectories without language labels</span></code></pre>
+<p>数据加载器选主相机和语言，关闭深度和本体感觉（机器人自己测得的关节等状态）。当前窗口长度为一，未来窗口为零，跳过无语言标签的轨迹。这里就决定了模型看不到上一帧，也没有未来动作块作为监督。附录 A 再看 DROID 何时退出混合。</p>
+<h4 id="cost">3.4–3.5 为什么选 224 像素，还要反复训练</h4>
+<p>作者先在 Bridge 上试配方。五项多物体语言任务中，LLaVA 比 IDEFICS‑1 高 35 个百分点，单物体时却相近。换 Prismatic 后，作者报告简单任务和语言任务又有约 10 个百分点改善。这个筛选同时改变多项条件，双视觉分支单独贡献多少仍需消融。</p>
+<p>提高分辨率会增加图块数。每个位置都要同前面的位置比较，长度从 1 累加到 N，把正序和倒序配对，每对都是 N+1，所以共有 N(N+1)/2 对。推算 276 个位置有 38,226 对。实测 384 像素训练用时约为 224 的三倍，任务成绩没有观察到提升，因此保留 224。这个耗时还包含视觉网络和前馈层。</p>
+<p>识别物体类别时可以忽略几毫米的偏移，抓电池却可能因此落空。作者选择让视觉权重一起更新。训练词元准确率超过 95% 前，真机表现仍在改善。最终跑了 27 轮，学习率固定为 0.00002，预热没有观察到收益。64 张 A100 每张放 32 个样本，全局批量 2048。推算 64×14×24＝21,504 卡时，与论文约 21,500 相符。</p>
+<div class="note-warn">训练时前面几维由正确答案提供，部署时来自模型自己。即使假设七维独立、每维正确率都为 95%，推算全对也只有 0.95 的七次方，约 69.8%。真实维度有关联，接近的编号也可能抓成功。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S3">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-4">4 代码库｜从一次训练更新走到一次在线请求</h3><div class="note-ask">有了动作编号，训练时怎样只为答案计分？上线后没有答案，模型又从哪里拿到下一维的输入？</div><div class="note-pre">训练可以把正确答案整串放进输入，用因果遮挡防止当前位置偷看后文，这叫教师强制。推理只能把刚生成的编号接回输入。为节省重复计算，可以暂存各层已经算过的键和值，称为 KV 缓存。</div>
+<h4 id="training">原生训练入口｜哪些参数收到梯度</h4>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L50-L53">train.py · L50–53</a></div><pre class="ovcode"><code><span data-ln="50">    # VLAConfig (`prismatic/conf/vla.py`); override with --vla.type `VLARegistry.&lt;VLA&gt;.vla_id`</span>
+<span data-ln="51">    vla: VLAConfig = field(</span>
+<span data-ln="52">        default_factory=VLAConfig.get_choice_class(VLARegistry.DINOSIGLIP_224PX_MX_OXE_MAGIC_SOUP_PLUS.vla_id)</span>
+<span data-ln="53">    )</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L150-L153">train.py · L150–153</a></div><pre class="ovcode"><code><span data-ln="150">        vlm = load_vla(cfg.pretrained_checkpoint, hf_token=hf_token, load_for_training=True)</span>
+<span data-ln="151"></span>
+<span data-ln="152">    else:</span>
+<span data-ln="153">        vlm = load(cfg.vla.base_vlm, hf_token=hf_token, load_for_training=True)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L160-L166">train.py · L160–166</a></div><pre class="ovcode"><code><span data-ln="160">    if not cfg.vla.freeze_vision_backbone and not cfg.vla.freeze_llm_backbone:</span>
+<span data-ln="161">        stage = &quot;vla-full-train&quot;  # Full fine-tuning</span>
+<span data-ln="162">    elif cfg.vla.freeze_vision_backbone and not cfg.vla.freeze_llm_backbone:</span>
+<span data-ln="163">        stage = &quot;vla-train&quot;  # Frozen vision encoder</span>
+<span data-ln="164">    elif not cfg.vla.freeze_vision_backbone and cfg.vla.freeze_llm_backbone:</span>
+<span data-ln="165">        assert cfg.vla.unfreeze_last_llm_layer, &quot;You should unfreeze at least the last layer of your LLM!&quot;</span>
+<span data-ln="166">        stage = &quot;vla-sandwich-train&quot;  # Fine-tuning vision encoder, projector, and LLM last layer</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L179-L180">train.py · L179–180</a></div><pre class="ovcode"><code><span data-ln="179">    overwatch.info(f&quot;Invoking `VLM.freeze_backbones()` for `{vla_id}` =&gt; Stage: `{stage}`&quot;)</span>
+<span data-ln="180">    vlm.freeze_backbones(stage)</span></code></pre>
+<p>train.py 的类型配置默认选双视觉 OpenX，命令行可以覆盖。给定已有机器人检查点时走 load_vla，否则从 Prismatic VLM 起步。全开时选择 vla-full-train，冻结视觉时用 vla-train，夹层策略则保留视觉、投影和末端语言层等更新。真正改变可训练性的是 180 行的 freeze_backbones。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L191-L204">train.py · L191–204</a></div><pre class="ovcode"><code><span data-ln="191">    vla_dataset, action_tokenizer, collator = get_vla_dataset_and_collator(</span>
+<span data-ln="192">        cfg.data_root_dir,</span>
+<span data-ln="193">        cfg.vla.data_mix,</span>
+<span data-ln="194">        image_transform=vlm.vision_backbone.get_image_transform(),</span>
+<span data-ln="195">        tokenizer=vlm.llm_backbone.get_tokenizer(),</span>
+<span data-ln="196">        prompt_builder_fn=vlm.llm_backbone.prompt_builder_fn,</span>
+<span data-ln="197">        default_image_resolution=vlm.vision_backbone.default_image_resolution,</span>
+<span data-ln="198">        shuffle_buffer_size=cfg.vla.shuffle_buffer_size,</span>
+<span data-ln="199">        image_aug=cfg.image_aug,</span>
+<span data-ln="200">    )</span>
+<span data-ln="201"></span>
+<span data-ln="202">    # Save dataset statistics for de-normalization at inference time</span>
+<span data-ln="203">    if overwatch.is_rank_zero():</span>
+<span data-ln="204">        save_dataset_statistics(vla_dataset.dataset_statistics, run_dir)</span></code></pre>
+<p>工厂把同一模型的图像变换、分词器与提示构造器交给数据管线。主进程另存统计量，这样部署时才能把 31826 还原到正确的位移尺度。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/datasets.py#L40-L55">datasets.py · L40–55</a></div><pre class="ovcode"><code><span data-ln="40">        dataset_name, action = rlds_batch[&quot;dataset_name&quot;], rlds_batch[&quot;action&quot;][0]</span>
+<span data-ln="41">        img = Image.fromarray(rlds_batch[&quot;observation&quot;][&quot;image_primary&quot;][0])</span>
+<span data-ln="42">        lang = rlds_batch[&quot;task&quot;][&quot;language_instruction&quot;].decode().lower()</span>
+<span data-ln="43"></span>
+<span data-ln="44">        # Construct Chat-based Prompt =&gt;&gt; Input is default query + language instruction, output are the action tokens</span>
+<span data-ln="45">        prompt_builder = self.prompt_builder_fn(&quot;openvla&quot;)</span>
+<span data-ln="46">        conversation = [</span>
+<span data-ln="47">            {&quot;from&quot;: &quot;human&quot;, &quot;value&quot;: f&quot;What action should the robot take to {lang}?&quot;},</span>
+<span data-ln="48">            {&quot;from&quot;: &quot;gpt&quot;, &quot;value&quot;: self.action_tokenizer(action)},</span>
+<span data-ln="49">        ]</span>
+<span data-ln="50">        for turn in conversation:</span>
+<span data-ln="51">            prompt_builder.add_turn(turn[&quot;from&quot;], turn[&quot;value&quot;])</span>
+<span data-ln="52"></span>
+<span data-ln="53">        # Tokenize (w/ `base_tokenizer`)</span>
+<span data-ln="54">        input_ids = self.base_tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids</span>
+<span data-ln="55">        labels = list(input_ids)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/datasets.py#L59-L65">datasets.py · L59–65</a></div><pre class="ovcode"><code><span data-ln="59">        input_ids, labels = torch.tensor(input_ids), torch.tensor(labels)</span>
+<span data-ln="60">        pixel_values = self.image_transform(img)</span>
+<span data-ln="61"></span>
+<span data-ln="62">        # [CRITICAL] We do not want to take the loss for anything but the predicted action tokens!</span>
+<span data-ln="63">        labels[: -(len(action) + 1)] = IGNORE_INDEX</span>
+<span data-ln="64">        if not self.predict_stop_token:</span>
+<span data-ln="65">            labels[-1] = IGNORE_INDEX</span></code></pre>
+<p>取第一帧、第一步动作和小写指令。问题交给 human，七维动作编码成的字符串交给 gpt，再整体分词。复制输入作标签后，除了最后八项都写成忽略值 −100。最后一项是结束符 EOS。论文简写为只监督动作，公开变换默认还预测结束符，关闭 predict_stop_token 才会屏蔽它。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/models/vlms/prismatic.py#L368-L375">prismatic.py · L368–375</a></div><pre class="ovcode"><code><span data-ln="368">        with torch.set_grad_enabled(self.vision_backbone_requires_grad):</span>
+<span data-ln="369">            if isinstance(pixel_values, dict):</span>
+<span data-ln="370">                patch_features = self.vision_backbone({k: pixel_values[k][multimodal_indices] for k in pixel_values})</span>
+<span data-ln="371">            else:</span>
+<span data-ln="372">                patch_features = self.vision_backbone(pixel_values[multimodal_indices])</span>
+<span data-ln="373"></span>
+<span data-ln="374">        # Projection Logic :: [bsz, num_patches, llm_embed_dim] =&gt;&gt; num_patches = (2 *) (256 + 1) for ViT-L + CLS</span>
+<span data-ln="375">        projected_patch_embeddings = self.projector(patch_features)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/models/vlms/prismatic.py#L412-L420">prismatic.py · L412–420</a></div><pre class="ovcode"><code><span data-ln="412">            projected_patch_labels = torch.full(</span>
+<span data-ln="413">                (projected_patch_embeddings.shape[0], projected_patch_embeddings.shape[1]),</span>
+<span data-ln="414">                IGNORE_INDEX,</span>
+<span data-ln="415">                dtype=labels.dtype,</span>
+<span data-ln="416">                device=labels.device,</span>
+<span data-ln="417">            )</span>
+<span data-ln="418">            multimodal_labels = torch.cat(</span>
+<span data-ln="419">                [labels[multimodal_indices, :1], projected_patch_labels, labels[multimodal_indices, 1:]], dim=1</span>
+<span data-ln="420">            )</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/models/vlms/prismatic.py#L470-L477">prismatic.py · L470–477</a></div><pre class="ovcode"><code><span data-ln="470">        return self.llm_backbone(</span>
+<span data-ln="471">            input_ids=None,</span>
+<span data-ln="472">            attention_mask=fused_attention_mask,</span>
+<span data-ln="473">            position_ids=None,</span>
+<span data-ln="474">            past_key_values=past_key_values,</span>
+<span data-ln="475">            inputs_embeds=fused_embeddings,</span>
+<span data-ln="476">            labels=fused_labels,</span>
+<span data-ln="477">            use_cache=use_cache,</span></code></pre>
+<p>原生 PrismaticVLM 可分别接收两路图像字典。视觉梯度开关决定是否记录该段计算，投影在开关作用域之外。图 2 的图块插入也要在标签中补 256 个忽略位。全图文批次最终以 inputs_embeds 和 fused_labels 进入语言骨干。推算前面 20 个提示词加 7 个动作和 EOS，再加图块，输入长度 284，最后一个提示位置用来预测 31826。</p>
+<div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L1233-L1241">modeling_llama.py · L1233–1241</a></div><pre class="ovcode"><code><span data-ln="1233">            shift_logits = logits[..., :-1, :].contiguous()</span>
+<span data-ln="1234">            shift_labels = labels[..., 1:].contiguous()</span>
+<span data-ln="1235">            # Flatten the tokens</span>
+<span data-ln="1236">            loss_fct = CrossEntropyLoss()</span>
+<span data-ln="1237">            shift_logits = shift_logits.view(-1, self.config.vocab_size)</span>
+<span data-ln="1238">            shift_labels = shift_labels.view(-1)</span>
+<span data-ln="1239">            # Enable model parallelism</span>
+<span data-ln="1240">            shift_labels = shift_labels.to(shift_logits.device)</span>
+<span data-ln="1241">            loss = loss_fct(shift_logits, shift_labels)</span></code></pre>
+<p>模型去掉最后一行预测，标签去掉第一个位置，两边恰好错开一格。记图文条件为 C，动作是 \(a_1,\ldots,a_7\)。从联合概率等于前项概率乘以后项条件概率出发，每次拆出最后一维，直到只剩第一维。于是</p>
+<p>$$P(a_{1:7}\mid C)=\prod_{i=1}^7 P(a_i\mid C,a_{\lt i}).$$设第 i 步各词得分为 \(z_{ik}\)。取指数使权重为正，再除以总和得到概率。最大化正确串的概率等价于最小化负对数，乘积变成和。对未忽略的 M 个位置取均值，得到本站补全的交叉熵展开式。</p>
+<p>$$\mathcal L=\frac1M\sum_{i=1}^M\left(\log\sum_k e^{z_{ik}}-z_{i,a_i}\right).$$推算若前两项正确概率是 0.8、0.5，联合概率是 0.4，平均损失为 −ln(0.4)/2≈0.458。单样本默认再把 EOS 当第八项；批量训练按所有有效位置归约。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/fsdp.py#L242-L243">fsdp.py · L242–243</a></div><pre class="ovcode"><code><span data-ln="242">            self.optimizer = AdamW(groups, lr=self.learning_rate)</span>
+<span data-ln="243">            self.lr_scheduler = get_constant_schedule(self.optimizer)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/base_strategy.py#L290-L301">base_strategy.py · L290–301</a></div><pre class="ovcode"><code><span data-ln="290">                    # [Contract] self.vlm.forward() must automatically compute `loss` and return!</span>
+<span data-ln="291">                    output: CausalLMOutputWithPast = self.vlm(</span>
+<span data-ln="292">                        input_ids=batch[&quot;input_ids&quot;],</span>
+<span data-ln="293">                        attention_mask=batch[&quot;attention_mask&quot;],</span>
+<span data-ln="294">                        pixel_values=batch[&quot;pixel_values&quot;],</span>
+<span data-ln="295">                        labels=batch[&quot;labels&quot;],</span>
+<span data-ln="296">                    )</span>
+<span data-ln="297">                    loss = output.loss</span>
+<span data-ln="298"></span>
+<span data-ln="299">                # Commit Loss =&gt;&gt; Backward!</span>
+<span data-ln="300">                metrics.commit(loss=loss)</span>
+<span data-ln="301">                loss.backward()</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/base_strategy.py#L361-L366">base_strategy.py · L361–366</a></div><pre class="ovcode"><code><span data-ln="361">                self.clip_grad_norm()</span>
+<span data-ln="362"></span>
+<span data-ln="363">                # Optimizer &amp; LR Scheduler Step</span>
+<span data-ln="364">                self.optimizer.step()</span>
+<span data-ln="365">                self.lr_scheduler.step()</span>
+<span data-ln="366">                self.optimizer.zero_grad()</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/base_strategy.py#L376-L381">base_strategy.py · L376–381</a></div><pre class="ovcode"><code><span data-ln="376">                if (terminate := (self.max_steps is not None and metrics.global_step &gt;= self.max_steps)) or (</span>
+<span data-ln="377">                    (metrics.global_step % save_interval) == 0</span>
+<span data-ln="378">                ):</span>
+<span data-ln="379">                    self.save_checkpoint(</span>
+<span data-ln="380">                        metrics.run_dir, metrics.global_step, epoch, loss.item(), only_trainable=not save_full_model</span>
+<span data-ln="381">                    )</span></code></pre>
+<p>train.py 的 <a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L207-L251">run_setup 与 run_vla_training</a> 负责准备分片训练。FSDP 把参数、梯度和优化器状态分到多卡，常量分支用 AdamW 和恒定调度。run_vla_training 把批次交给刚才的前向，取 loss 反传，裁剪梯度后更新参数，推进调度并清空梯度。步数到限或达到保存间隔时写检查点。动作准确率和连续值绝对误差在反传之后统计，只用于监控。</p>
+<h4 id="serve">部署入口｜图 2 的紫色编号如何按顺序出现</h4>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/deploy.py#L58-L62">deploy.py · L58–62</a></div><pre class="ovcode"><code><span data-ln="58">def get_openvla_prompt(instruction: str, openvla_path: Union[str, Path]) -&gt; str:</span>
+<span data-ln="59">    if &quot;v01&quot; in openvla_path:</span>
+<span data-ln="60">        return f&quot;{SYSTEM_PROMPT} USER: What action should the robot take to {instruction.lower()}? ASSISTANT:&quot;</span>
+<span data-ln="61">    else:</span>
+<span data-ln="62">        return f&quot;In: What action should the robot take to {instruction.lower()}?\nOut:&quot;</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/deploy.py#L77-L84">deploy.py · L77–84</a></div><pre class="ovcode"><code><span data-ln="77">        self.processor = AutoProcessor.from_pretrained(self.openvla_path, trust_remote_code=True)</span>
+<span data-ln="78">        self.vla = AutoModelForVision2Seq.from_pretrained(</span>
+<span data-ln="79">            self.openvla_path,</span>
+<span data-ln="80">            attn_implementation=attn_implementation,</span>
+<span data-ln="81">            torch_dtype=torch.bfloat16,</span>
+<span data-ln="82">            low_cpu_mem_usage=True,</span>
+<span data-ln="83">            trust_remote_code=True,</span>
+<span data-ln="84">        ).to(self.device)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/deploy.py#L99-L105">deploy.py · L99–105</a></div><pre class="ovcode"><code><span data-ln="99">            image, instruction = payload[&quot;image&quot;], payload[&quot;instruction&quot;]</span>
+<span data-ln="100">            unnorm_key = payload.get(&quot;unnorm_key&quot;, None)</span>
+<span data-ln="101"></span>
+<span data-ln="102">            # Run VLA Inference</span>
+<span data-ln="103">            prompt = get_openvla_prompt(instruction, self.openvla_path)</span>
+<span data-ln="104">            inputs = self.processor(prompt, Image.fromarray(image).convert(&quot;RGB&quot;)).to(self.device, dtype=torch.bfloat16)</span>
+<span data-ln="105">            action = self.vla.predict_action(**inputs, unnorm_key=unnorm_key, do_sample=False)</span></code></pre>
+<p>服务的 /act 路由取得 RGB 图、指令和统计键。AutoProcessor 与 AutoModelForVision2Seq 从同一路径加载，发布配置把后者指向 OpenVLAForActionPrediction。主版本用 In 与 Out 格式，早期 v01 才用聊天模板。处理器拼好图文，浮点输入和权重用 bfloat16，编号保持整数。do_sample=False 关闭随机采样。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L510-L518">modeling_prismatic.py · L510–518</a></div><pre class="ovcode"><code><span data-ln="510">        # If the special empty token (&#x27;&#x27;) does not already appear after the colon (&#x27;:&#x27;) token in the prompt</span>
+<span data-ln="511">        # (after &quot;OUT:&quot; or &quot;ASSISTANT:&quot;), insert it to match the inputs seen at training time</span>
+<span data-ln="512">        if not torch.all(input_ids[:, -1] == 29871):</span>
+<span data-ln="513">            input_ids = torch.cat(</span>
+<span data-ln="514">                (input_ids, torch.unsqueeze(torch.Tensor([29871]).long(), dim=0).to(input_ids.device)), dim=1</span>
+<span data-ln="515">            )</span>
+<span data-ln="516"></span>
+<span data-ln="517">        # Run VLA inference</span>
+<span data-ln="518">        generated_ids = self.generate(input_ids, max_new_tokens=self.get_action_dim(unnorm_key), **kwargs)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L465-L467">modeling_prismatic.py · L465–467</a></div><pre class="ovcode"><code><span data-ln="465">        # Handle `past_key_values` (cache) =&gt;&gt; assume `input_ids` just has unprocessed tokens</span>
+<span data-ln="466">        if past_key_values is not None:</span>
+<span data-ln="467">            input_ids = input_ids[:, -1:]</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L325-L337">modeling_prismatic.py · L325–337</a></div><pre class="ovcode"><code><span data-ln="325">        if input_ids.shape[1] == 1:</span>
+<span data-ln="326">            assert input_ids.shape[0] == 1, &quot;Generation is only currently supported for batch size of 1!&quot;</span>
+<span data-ln="327">            assert past_key_values is not None, &quot;You must provide `past_key_values` during cached generation!&quot;</span>
+<span data-ln="328">            assert labels is None, &quot;Unexpected key `labels` provided during cached generation!&quot;</span>
+<span data-ln="329"></span>
+<span data-ln="330">            language_model_output = self.language_model(</span>
+<span data-ln="331">                input_ids=input_ids,</span>
+<span data-ln="332">                attention_mask=None,</span>
+<span data-ln="333">                position_ids=None,</span>
+<span data-ln="334">                past_key_values=past_key_values,</span>
+<span data-ln="335">                inputs_embeds=None,</span>
+<span data-ln="336">                labels=None,</span>
+<span data-ln="337">                use_cache=use_cache,</span></code></pre>
+<p>如果提示末尾缺少训练时的空白编号 29871，先补上。bridge_orig 的统计向量长七，所以最多生成七项。首轮走<a href="#fusion">图文前向</a>，276 个位置产生第一个编号。启用缓存后，prepare_inputs_for_generation 只留最新一项，单词元分支要求批量为一并带过去的键值。</p>
+<div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L650-L654">modeling_llama.py · L650–654</a></div><pre class="ovcode"><code><span data-ln="650">        if past_key_value is not None:</span>
+<span data-ln="651">            # sin and cos are specific to RoPE models; cache_position needed for the static cache</span>
+<span data-ln="652">            cache_kwargs = {&quot;sin&quot;: sin, &quot;cos&quot;: cos, &quot;cache_position&quot;: cache_position}</span>
+<span data-ln="653">            key_states, value_states = past_key_value.update(key_states, value_states, self.layer_idx, cache_kwargs)</span>
+<span data-ln="654"></span></code></pre>
+<p>每层按自身层号更新缓存。推算第二轮送入 31826 后，键值长度变成 277，输出第二维。第七次选词时键值长度为 282，最后选出的夹爪编号无需再进网络。生成结果尾部七项经<a href="#decode">中心查表与逆缩放</a>返回给调用者。下一帧重新发请求，重新编码图像，服务没有把这份缓存当成跨帧记忆。</p>
+<div class="note-warn">服务只返回动作数组，控制器何时执行由调用方决定。若把另一个数据集的统计键传进来，同一编号也会变成另一段位移。完整训练循环可查，作者最终运行中每次切换数据的外部作业记录仍需另行核对。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S4">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-5">5 实验｜优势来自哪台机器人，换个任务还剩多少？</h3><div class="note-ask">同一个模型可以直接部署，也可以先看新示范再部署。这两种分数各自回答什么问题？把计算预算压低后，应该再测什么？</div><div class="note-pre">一次从初始状态执行到任务结束的试验叫 rollout。作者让不同方法从配对的物体和机器人状态出发。下文 ± 表示论文报告的标准误，百分点表示直接相减。部分任务允许半分，因此得分率可以包含未完整完成的尝试。</div>
+<h4 id="direct">5.1 不再微调｜把摘要中的 16.5 拆开</h4>
+<figure class="paper-fig" id="fig3"><div class="imgs one"><a href="openvla/fig/bridge_results.png"><img src="openvla/fig/bridge_results.png" alt="纵轴为得分率，横轴从总平均展开到五类能力。红柱 OpenVLA 与绿柱 "></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F3">原文图 3</a>。怎么看？</b>纵轴为得分率，横轴从总平均展开到五类能力。红柱 OpenVLA 与绿柱 RT‑2‑X 在视觉变化上相差很大，在语义泛化上却反过来。蓝色 RT‑1‑X 和橙色 Octo 的总平均分别为 18.5% 和 20.0%。</figcaption></figure>
+<p>在 WidowX 上，17 项各做 10 次。表 4 的 OpenVLA 得 70.6±3.2%，RT‑2‑X 得 50.6±3.5%。只看视觉变化，红绿两柱为 87% 和 52%。换成白胶带、骷髅玩具等语义测试，红柱 36.3%，低于绿柱 38.8%。RT‑2‑X 训练时还混入互联网任务，可能保留了更多语言知识，两个模型的差异无法单独验证这一解释。</p>
+<figure class="paper-fig" id="fig4"><div class="imgs one"><a href="openvla/fig/rt1_results.png"><img src="openvla/fig/rt1_results.png" alt="同样的颜色，右侧换成了 Google 机器人。先看最右边，分布外两根高柱"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F4">原文图 4</a>。怎么看？</b>同样的颜色，右侧换成了 Google 机器人。先看最右边，分布外两根高柱都为 82.9%。中间熟悉场景才拉开距离，红柱 88%，绿柱 72%。</figcaption></figure>
+<p>表 6 的 12 项各做 5 次。OpenVLA 得 51/60，即 85.0±4.6%，RT‑2‑X 得 47/60，即 78.3±5.4%。差距来自熟悉场景多完成四次。作者把该平台概括为相近。</p>
+<p>推算：逐行累加表 4，得到 120 分和 86 分。与表 6 合并后，双方分母相同，可以先减分子再除。$$\frac{(120-86)+(51-47)}{170+60}=\frac{38}{230}\approx16.52\%.$$这就复现了摘要的 16.5 个百分点。若先让每个平台各占一半，则为 (20＋6.67)÷2≈13.33 个百分点。两个数分别回答随机抽一次试验、随机选一个平台时的差距。</p>
+<h4 id="adapt">5.2 新增 10 至 150 条示范｜看任务，再选策略</h4>
+<figure class="paper-fig" id="fig5"><div class="imgs one"><a href="openvla/fig/finetune_results.png"><img src="openvla/fig/finetune_results.png" alt="每组横向比较五种方法。蓝色是完整 Diffusion Policy，灰色"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F5">原文图 5</a>。怎么看？</b>每组横向比较五种方法。蓝色是完整 Diffusion Policy，灰色是对齐接口的版本，橙色是 Octo，粉色跳过机器人预训练，红色从 OpenVLA 继续训练。先找倒玉米的蓝柱，再找按指令移物的红柱。</figcaption></figure>
+<p>六个桌面任务用 5 Hz，另一个扫桌任务用 15 Hz。完整 Diffusion Policy 看两步图像与本体状态，输出绝对位置序列。5 Hz 时预测八步、执行前三步，15 Hz 时预测十六步、执行前八步。灰色版本才与 OpenVLA 一样只看一张图、预测一次相对动作。粉色 scratch 仍有 Prismatic 的视觉语言预训练。</p>
+<p>倒玉米时蓝柱达 93.3%，红柱只有 53.3%。换成听指令把指定物品移到盘上，红柱 69.4%，蓝柱 19.4%。固定指令下，动作是否连贯很关键。桌上出现多个候选目标后，先选对物体才有得分机会。盖毛巾又是反例，Octo 达 91.7%，OpenVLA 只有 50%。</p>
+<p>图 5 的总柱给出 63.8% 与 43.4%，相减得到摘要的 20.4 个百分点。<a href="#n-b">附录 B</a> 会重算表 7，展示为什么引用这组差值时必须注明取自图 5。</p>
+<h4 id="lora">5.3 哪些权重值得动</h4>
+<div class="note-pre">低秩适配（LoRA）固定原来的权重矩阵，在旁边加一条窄通路。它先把输入压到 r 维，再投回输出宽度。训练只改这两步的参数，合并时可以把两步的乘积加回原矩阵。</div>
+<p>推算：输入宽 d、输出宽 m 的线性层原有 md 个权重。新增矩阵分别有 rd 和 mr 项，故占比为 \(r(d+m)/(md)\)。若两端都是 4096、r＝32，则新增 262,144 项，占该层 1.56%。表 1 全模型口径是 97.6÷7188.1≈1.36%，各层宽度不同。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/finetune.py#L173-L181">finetune.py · L173–181</a></div><pre class="ovcode"><code><span data-ln="173">    if cfg.use_lora:</span>
+<span data-ln="174">        lora_config = LoraConfig(</span>
+<span data-ln="175">            r=cfg.lora_rank,</span>
+<span data-ln="176">            lora_alpha=min(cfg.lora_rank, 16),</span>
+<span data-ln="177">            lora_dropout=cfg.lora_dropout,</span>
+<span data-ln="178">            target_modules=&quot;all-linear&quot;,</span>
+<span data-ln="179">            init_lora_weights=&quot;gaussian&quot;,</span>
+<span data-ln="180">        )</span>
+<span data-ln="181">        vla = get_peft_model(vla, lora_config)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/finetune.py#L188-L189">finetune.py · L188–189</a></div><pre class="ovcode"><code><span data-ln="188">    trainable_params = [param for param in vla.parameters() if param.requires_grad]</span>
+<span data-ln="189">    optimizer = AdamW(trainable_params, lr=cfg.learning_rate)</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/finetune.py#L260-L267">finetune.py · L260–267</a></div><pre class="ovcode"><code><span data-ln="260">                )</span>
+<span data-ln="261">                loss = output.loss</span>
+<span data-ln="262"></span>
+<span data-ln="263">            # Normalize loss to account for gradient accumulation</span>
+<span data-ln="264">            normalized_loss = loss / cfg.grad_accumulation_steps</span>
+<span data-ln="265"></span>
+<span data-ln="266">            # Backward pass</span>
+<span data-ln="267">            normalized_loss.backward()</span></code></pre>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/finetune.py#L315-L317">finetune.py · L315–317</a></div><pre class="ovcode"><code><span data-ln="315">            if (batch_idx + 1) % cfg.grad_accumulation_steps == 0:</span>
+<span data-ln="316">                optimizer.step()</span>
+<span data-ln="317">                optimizer.zero_grad()</span></code></pre>
+<p>finetune.py 另走适配器路径。配置目标为 all-linear，秩 32 时缩放参数 alpha 取 16。包装后 AdamW 只收到允许更新的参数。每个小批损失先除以累积次数再反传，凑够一组才更新、清梯度。这样梯度相加对应小批损失的平均。</p>
+<p>表 1 固定批量 16。全量更新得 69.7±7.2%，显存共 163.3 GB，分在两卡上。仅末层方案 30.3%，冻结视觉 47.0%，夹层 62.1%。秩 32 的 LoRA 用 59.7 GB 得 68.2±7.5%，秩 64 用 60.5 GB 得 68.2±7.8%。小样本里加倍秩没有提高均值。单张 A100 适配约需 10–15 小时。</p>
+<h4 id="speed">5.4 为什么 8 位反而输给 4 位</h4>
+<figure class="paper-fig" id="fig6"><div class="imgs one"><a href="openvla/fig/inference_speed.png"><img src="openvla/fig/inference_speed.png" alt="横向换 GPU，纵轴是每秒生成的完整动作数。浅蓝、深蓝、绿分别为 bfl"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F6">原文图 6</a>。怎么看？</b>横向换 GPU，纵轴是每秒生成的完整动作数。浅蓝、深蓝、绿分别为 bfloat16、8 位和 4 位。黑桃表示拆到两张卡，N/A 表示缺测。在 A5000 一组里，深蓝柱明显最低。</figcaption></figure>
+<p>降低权重位数可以少搬数据，但多了量化相关运算。表 2 和表 5 在八项 Bridge 任务各做十次。bfloat16 用 16.8 GB，得 71.3±4.8%。8 位降到 10.2 GB，得 58.1±5.1%。4 位用 7.0 GB，得 71.9±4.7%。推算 4 位相对该表基线省下 (16.8−7)/16.8≈58.3% 显存。</p>
+<p>采集示范时，非阻塞控制器允许上一动作还在执行时收到新命令。5 Hz 意味着每 200 毫秒更新一次。A5000 的 8 位只有 1.2 Hz，推算约 833 毫秒才更新一次，4 位的 3 Hz 则约为 333 毫秒。夹爪经过目标时，旧命令可能仍在生效。附录 D 用阻塞控制检验这个解释。</p>
+<div class="note-warn">脚注 4 限定了 §5.3 和 §5.4 的实验对象。它们使用 Octo 的较小混合数据与单 SigLIP 网络。表 1 的显存和表 2 的成功率都不能直接当作发布版双视觉模型的实测结果。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S5">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-6">6 局限｜照片相同，正确动作可能相反</h3><div class="note-ask">如果夹爪停在杯口附近，一张照片怎么区分它正在下降，还是刚抓空准备抬起？</div><div class="note-pre">若不同历史产生近似相同的观测，而下一步动作不同，单帧策略就缺少判别依据。即使视觉网络足够大，也无法从完全相同的输入确定隐藏的运动方向。</div>
+<p>增加前几帧能提供方向，关节状态或夹爪反馈能帮助判断接触，多视角能减少遮挡。这些输入同时会改变序列长度、训练数据要求和时延。原文的单图接口把这笔开销留给后续工作。</p>
+<p>§3.5 报告 RTX 4090 上默认精度约每秒六条动作，载入约需 15 GB。推算每条约 167 毫秒，而 50 Hz 的 ALOHA 每 20 毫秒就要一条。一次预报一段动作能减少调用次数，却也会推迟按新图像纠错的机会。</p>
+<div class="note-warn">原文多数任务的可靠性仍低于 90%。要回答更大的语言骨干或继续混训图文是否值得，还需要控制其他条件的训练实验。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S6">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-a">附录 A｜97 万条轨迹怎样进入一个批次</h3><div class="note-ask">如果某个来源有大量近似重复的抓取轨迹，按文件数量抽样会不会挤掉罕见的场景？</div><div class="note-pre">混合权重决定抽样机会。一个数据源占了多少硬盘空间、贡献了多少轨迹、提供了多少训练样本，三者可以不同。</div>
+<p>表 3 列出 27 个来源。Bridge 占 13.3%，Fractal 与 Kuka 各 12.7%，DROID 初期为 10%。推算若每次抽样都按这份比例，2048 个样本里期望约有 272 个 Bridge 样本。它们可以来自重复访问的轨迹。</p>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/conf/vla.py#L125-L136">vla.py · L125–136</a></div><pre class="ovcode"><code><span data-ln="125">@dataclass</span>
+<span data-ln="126">class Exp_DinoSigLIP_224px_OXE_Magic_Soup_Plus(Exp_SigLIP_224px_Bridge):</span>
+<span data-ln="127">    vla_id: str = &quot;prism-dinosiglip-224px+mx-oxe-magic-soup-plus&quot;</span>
+<span data-ln="128">    base_vlm: Union[str, Path] = &quot;prism-dinosiglip-224px+7b&quot;</span>
+<span data-ln="129"></span>
+<span data-ln="130">    # Note =&gt;&gt; We adopt two stages, training on a mixture including DROID for 70% of training, before resampling!</span>
+<span data-ln="131">    # data_mix: str = &quot;oxe_magic_soup_plus&quot;</span>
+<span data-ln="132">    data_mix: str = &quot;oxe_magic_soup_plus_minus&quot;</span>
+<span data-ln="133"></span>
+<span data-ln="134">    expected_world_size: int = 64</span>
+<span data-ln="135">    global_batch_size: int = 2048</span>
+<span data-ln="136">    per_device_batch_size: int = 32</span></code></pre>
+<p>DROID 的训练词元准确率一直较低。作者在训练的最后约三分之一停用它，再给剩下的数据重新分配权重。假设按比例重分，推算 Bridge 变为 13.3%÷0.9≈14.78%。源码注释把第一阶段约写作 70%，当前生效的是后阶段的 plus_minus，前阶段被注释掉。</p>
+<div class="note-warn">默认配置只选一种混合。要重建训练历史，还需自行安排换阶段与续训。低准确率也可能来自场景更复杂，无法据此判定这些数据没有价值。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A1">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-b">附录 B｜同样叫“成功”，三套实验怎样给分</h3><div class="note-ask">如果夹爪找对了物体却没有放稳，或者只扫走了三件物体中的一件，成绩表怎样记录？</div><div class="note-pre">先确定每次试验最多几分，再把实际得分除以可得总分。分布外（OOD）指测试时改变了训练中不常见的条件，具体改变要逐项核对。</div>
+<figure class="paper-fig" id="fig7"><div class="imgs one"><a href="openvla/fig/bridge_tasks_vertical.png"><img src="openvla/fig/bridge_tasks_vertical.png" alt="按底色从上往下看视觉、运动、物理、语义和语言五组。每项左右对读初末状态。"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F7">原文图 7</a>。怎么看？</b>按底色从上往下看视觉、运动、物理、语义和语言五组。每项左右对读初末状态。最下面两种目标共处同一画面，交换指令就能测试模型有没有听懂。</figcaption></figure>
+<figure class="paper-fig" id="fig8"><div class="imgs one"><a href="openvla/fig/original_bridge_tasks.png"><img src="openvla/fig/original_bridge_tasks.png" alt="对照原始水槽示范里的夹爪起点。训练时常悬在目标上方，图 7 的 17 项"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F8">原文图 8</a>。怎么看？</b>对照原始水槽示范里的夹爪起点。训练时常悬在目标上方，图 7 的 17 项里只有简单版茄子任务保留了这个便利条件。</figcaption></figure>
+<p>把起点挪开后，模型得先水平靠近再下降。表 4 的“杯子从台面放进水槽”里，RT‑2‑X 得 0/10，OpenVLA 得 7/10。但在加入杂物的茄子任务，OpenVLA 得的是 7.5/10。小数来自部分得分。量化实验的表 5 只抽了八项，不能把它与完整十七项直接相减。</p>
+<figure class="paper-fig" id="fig9"><div class="imgs one"><a href="openvla/fig/rt1_robot_tasks.jpeg"><img src="openvla/fig/rt1_robot_tasks.jpeg" alt="按任务名对照熟悉条件与新目标、新关系。把可乐罐移向指定人物照片，还要求把"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F9">原文图 9</a>。怎么看？</b>按任务名对照熟悉条件与新目标、新关系。把可乐罐移向指定人物照片，还要求把人名与画面对应起来。</figcaption></figure>
+<p>Google 机器人有五项熟悉任务和七项分布外任务。表 6 中两模型的分布外总分都是 29/35，但香蕉入锅是 4 比 2，靠近指定人物照片则为 2 比 3（OpenVLA 在前）。相同均值掩盖了不同错误。</p>
+<figure class="paper-fig" id="fig10"><div class="imgs one"><a href="openvla/fig/franka_tabletop_tasks.png"><img src="openvla/fig/franka_tabletop_tasks.png" alt="左列沿用训练条件，右列更换桌布、目标或干扰物。上三行指令固定，下三行需要"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F10">原文图 10</a>。怎么看？</b>左列沿用训练条件，右列更换桌布、目标或干扰物。上三行指令固定，下三行需要听指令选物。</figcaption></figure>
+<figure class="paper-fig" id="fig11"><div class="imgs one"><a href="openvla/fig/droid_wipe_task.jpeg"><img src="openvla/fig/droid_wipe_task.jpeg" alt="比较左边常规扫桌与右边加入干扰物的布置。评价时数扫进簸箕的小物体，单看是"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F11">原文图 11</a>。怎么看？</b>比较左边常规扫桌与右边加入干扰物的布置。评价时数扫进簸箕的小物体，单看是否拿起刷子无法判分。</figcaption></figure>
+<p>扫进三件给 2 分，一两件给 1 分，一件也没扫进给 0 分。18 次常规加 12 次干扰试验，满分 60。推算 OpenVLA 得 35/60≈58.3%。桌面部分另有 99 次，表 7 给出 67.2%。按每次归一后等权，推算 (99×67.2%＋30×58.3%)/129≈65.1%，与图 5 的 63.8% 有差异。完整 Diffusion Policy 同法得到约 45.4%，图中为 43.4%。原文未交代能消除差异的汇总细节。</p>
+<p>表 8 再缩小到胡萝卜入碗和按指令移物入盘，分别用 50、150 条示范。推算测试量是 10＋5＋12＋6＝33。秩 32 在两种入碗条件都得 60%，在两种移物条件都得 75%，合计 (15×0.6＋18×0.75)/33≈68.2%，可复核表 1。</p>
+<div class="note-warn">表 8 和表 7 的任务名有重叠，模型版本与试验范围却不同。把 33 次适配器试验写成全套 129 次，会夸大证据范围。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A2">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-c">附录 C｜为什么对手总取第二候选</h3><div class="note-ask">某次预测让机械臂保持静止，下一张照片几乎不变。策略不断重复同一个输出时，问题可能从哪一条训练记录开始？</div><div class="note-pre">闭环会让预测改变下一次输入。若起始画面配上零动作，机器人照做后仍停在起始画面，就有机会反复选中零动作。</div>
+<div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/rlds/oxe/transforms.py#L67-L75">transforms.py · L67–75</a></div><pre class="ovcode"><code><span data-ln="67">    for key in trajectory.keys():</span>
+<span data-ln="68">        if key == &quot;traj_metadata&quot;:</span>
+<span data-ln="69">            continue</span>
+<span data-ln="70">        elif key == &quot;observation&quot;:</span>
+<span data-ln="71">            for key2 in trajectory[key]:</span>
+<span data-ln="72">                trajectory[key][key2] = trajectory[key][key2][1:]</span>
+<span data-ln="73">        else:</span>
+<span data-ln="74">            trajectory[key] = trajectory[key][1:]</span>
+<span data-ln="75"></span></code></pre>
+<p>原始 Bridge 每段开头都记了一次全零动作。转换函数跳过轨迹元信息，对观察的各子项与其他时间序列一起从索引 1 开始切。这样去掉首个过渡又保留图像与动作的配对。只切动作会把下一帧的答案配到当前帧。</p>
+<p>RT‑2‑X 无法用处理后的数据重新训练。作者沿用 Open X-Embodiment 的办法，在 Bridge 固定查询第二候选，绕过常出现的零动作。先问第一候选、遇零再问一次的动态办法表现更差。作者推测额外等待打断了运动。</p>
+<div class="note-warn">这是 Bridge 特定的基线查询策略。两边初始条件虽配对，数据清洗与推理接口仍有差异，20 个百分点的领先无法全归给架构。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A3">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-d">附录 D｜逐个改变条件，哪些解释还能成立？</h3><div class="note-ask">双视觉、更多训练数据、更快的控制循环同时出现。要知道哪一项有用，应该先固定哪些条件？</div><div class="note-pre">消融实验要沿相邻两列比较。若同时拿掉两种组件，只能量出组合变化。不同条件下的收益还可能相互影响。</div>
+<p><b>D.1 与 D.2，表 9。</b>同一组八项共 80 次，完整模型为 76.3±4.8%。保留双视觉、仅用 Bridge 后为 45.6±5.6%。再移除 DINOv2 得 40.6±5.5%。推算两次分别下降 30.7 和 5.0 个百分点。语言二选一却从 7.5 分变成 8 分再变成 7 分，说明平均收益分布不均。</p>
+<p>第二次比较只有 Bridge 训练数据，缺少在完整混合上仅移除 DINOv2 的配对列。因而无法断言最终发布模型也恰好从第二路视觉获得五个百分点。</p>
+<p><b>D.3，表 10。</b>SigLIP 组冻结与更新视觉时，前两项单物体平均是 85% 与 95%，五项语言任务是 30% 与 55%。LLaVA 复现版冻结视觉时前两项只有 25%，行为不稳定，后续语言任务停止。表注另报跨模型汇总 46.7% 与 80.0%，缺测行不能当成实测零分。</p>
+<p><b>D.4，表 11。</b>让控制器等上一条执行完再发下一条，把不同推理速度对运动中途更新的影响减小。每种精度仍做 80 次。按 bfloat16、8 位、4 位依次为 70.0±5.1%、74.4±4.9%、68.8±5.2%。8 位的明显劣势消失，支持时序解释。</p>
+<div class="note-warn">阻塞控制改变了各策略与物理系统交互的方式。它能帮助诊断非阻塞控制下的退化，却没有证明各种精度对每张图都输出相同动作。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A4">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-e">附录 E｜真机经验带到仿真，还剩多少优势？</h3><div class="note-ask">仿真相机、物体纹理和动作规律都换了。怎样让其他研究者在相同环境里复查适配能力？</div><div class="note-pre">LIBERO 把变化拆成空间关系、目标物体、任务目标和长程组合四套任务。每套十项，每项原有五十条示范。各套分别训练，测试环境沿用官方初始配置。</div>
+<p>作者把示范重新渲染到 256×256，避免直接放大 128 像素图像造成模糊。训练和测试的第三人称图都旋转 180 度，所有方法都不用腕部相机。清除近零动作后，又按仿真成功条件过滤失败示范。四套依次去掉 68、46、72、121 条，推算分别剩 432、454、428、379 条。</p>
+<p>每套每个随机种子评估 500 次，三个种子共 1500 次。表 12 中秩 32 的 OpenVLA 在 Spatial、Object、Goal、Long 分别得 84.7±0.9%、88.4±0.8%、79.2±1.0%、53.7±1.3%。推算四项等权均值为 76.5%，论文报告标准误 0.6 个百分点。</p>
+<p>Octo 平均 75.1±0.6%，在 Goal 以 84.6% 领先。Diffusion Policy 平均 72.4±0.7%，在 Object 以 92.5% 领先。OpenVLA 赢在空间和长程两组，但长程组仍有接近一半失败。</p>
+<div class="note-warn">仿真协议统一了数据处理与摄像头。这里测的是用仿真示范适配后的策略，不能直接推断真机模型第一次进入仿真的表现。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A5">回到原文 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">后来怎么样了｜把七次串行选择改成并行预测</h3><div class="note-ask">第七个编号要等前六个都选完。如果需要更高频控制，能否让一次前向产生更多可用动作？</div><div class="note-pre">并行解码减少必须依次等待的计算轮数。动作分块则把输出范围扩到未来多个时刻。两者可以一起使用，也可以分开研究。</div>
+<p>后续 <a href="https://arxiv.org/abs/2502.19645">OpenVLA-OFT</a> 把并行解码、动作分块和连续动作回归组合起来，直接按预测与目标的绝对距离训练。作者报告 LIBERO 四套均值从 76.5% 提升到 97.1%，动作生成吞吐提高 26 倍。回看第 3 节，这同时改变了输出精度、每次生成的时间跨度和等待次数。</p>
+<div class="note-warn">吞吐按单位时间生成多少动作计算。一次生成一整段动作，并不意味着机械臂也按同样倍数更频繁地看到了新画面。</div><p class="note-links"><a href="https://arxiv.org/abs/2502.19645">回到原文 ↗</a></p></section>
+</div>
+<h2 id="authors">作者</h2>
+<div class="author-cards"><div class="author-card"><b>Moo Jin Kim、Karl Pertsch、Siddharth Karamcheti</b><div class="aff">共同贡献，论文列为通信联系人</div>三人均署名 Stanford，Pertsch 另署 UC Berkeley，Karamcheti 另署 Toyota Research Institute。Moo Jin Kim 与 Chelsea Finn、Percy Liang 共同署名后续 <a href="https://arxiv.org/abs/2502.19645">OFT 论文</a>。</div>
+<div class="author-card"><b>跨机构合作</b><div class="aff">原文 v3 首页与致谢</div>Google DeepMind 提供 RT‑2‑X 接口，Toyota Research Institute 提供经费和计算资源。<a href="https://arxiv.org/pdf/2406.09246v3#page=1">作者上标</a>按预印本保留，Grace Lam 在该版未标单位，PMLR 会议版的作者名单未列出她。</div></div>
+<h2 id="impact">影响力</h2><p><a href="https://proceedings.mlr.press/v270/kim25c.html">CoRL 2024，PMLR 270（2025 出版）</a>。<a href="https://github.com/openvla/openvla">官方仓库</a>在 2026-12-28 核查时有 7,453 个星标。本篇引用指标于 2026-12-28 增量抓取，页首日期沿用全站快照。后续 OFT 直接沿用 OpenVLA 权重研究微调，<a href="https://openvla.github.io/">项目页</a>提供真机演示。</p>
+<h2 id="more">延伸阅读</h2><p><a href="pi-family.html">π 家族的连续动作建模</a> · <a href="lerobot.html">LeRobot 的执行接口</a> · <a href="../index.html">返回论文书架</a></p>
+<p class="license-note">本站中文精读。图 1–11 取自 <a href="https://arxiv.org/html/2406.09246v3">arXiv v3</a>，各图未单独标注许可。公式和算例为本站依据论文与源码补全，原文没有编号公式。源码摘自 <a href="https://github.com/openvla/openvla/tree/c8f03f48af692657d3060c19588038c7220e9af9">c8f03f48af692657d3060c19588038c7220e9af9</a> 与 <a href="https://github.com/huggingface/transformers/blob/v4.40.1/LICENSE">Transformers 4.40.1（Apache 2.0）</a>。</p>
+<details><summary>OpenVLA 源码许可（MIT）</summary><pre style="white-space:pre-wrap">MIT License
+
+Copyright (c) 2024 Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre></details>
+</main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

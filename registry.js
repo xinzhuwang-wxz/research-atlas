@@ -735,7 +735,7 @@ window.ATLAS_REGISTRY = {
       "status": "papers-only",
       "page": "index.html",
       "summary": "从任务规则、物理仿真、状态估计、规划控制和在线学习，到计时评测与跨仿真器验证，拆解可复现的机器人系统管线。",
-      "reading_order": ["robot-chess-bench", "lerobot", "ruabench"],
+      "reading_order": ["openvla", "robot-chess-bench", "lerobot", "ruabench"],
       "lanes": [],
       "milestones": [],
       "compare_fields": []
@@ -755,6 +755,36 @@ window.ATLAS_REGISTRY = {
     }
   ],
   "nodes": [
+    {
+      "id": "openvla",
+      "track": "robotics-systems",
+      "kind": "paper",
+      "lane": "",
+      "title": "OpenVLA",
+      "full_title": "OpenVLA: An Open-Source Vision-Language-Action Model",
+      "authors": ["Moo Jin Kim", "Karl Pertsch", "Siddharth Karamcheti", "Ted Xiao", "Ashwin Balakrishna", "Suraj Nair", "Rafael Rafailov", "Ethan Foster", "Grace Lam", "Pannag Sanketi", "Quan Vuong", "Thomas Kollar", "Benjamin Burchfiel", "Russ Tedrake", "Dorsa Sadigh", "Sergey Levine", "Percy Liang", "Chelsea Finn"],
+      "org": "Stanford University；UC Berkeley；Toyota Research Institute；Google Deepmind；Physical Intelligence；MIT",
+      "date": "2024-06",
+      "venue": "CoRL 2024",
+      "arxiv": "2406.09246",
+      "links": [
+        {
+          "label": "CoRL",
+          "url": "https://proceedings.mlr.press/v270/kim25c.html"
+        },
+        {
+          "label": "Code",
+          "url": "https://github.com/openvla/openvla"
+        },
+        {
+          "label": "项目",
+          "url": "https://openvla.github.io/"
+        }
+      ],
+      "page": "papers/openvla.html",
+      "reading": "papers/openvla.html",
+      "tldr": "OpenVLA 把机械臂的一步动作写成七个词元，让看图问答模型学会控制夹爪。沿源码验算一次位移，再看数据清洗和控制频率如何改变真机成绩。"
+    },
     {
       "id": "jepa-foundations",
       "track": "jepa",
