@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Copy to papers/<slug>.html. Fixed practice: see AGENTS.md "论文精读页（固定做法）". Reference: papers/vllm.html -->
+<title>π1 怎样在长任务里记住计划，又及时调整手上的动作？ 精读</title>
+<meta name="description" content="π1 从纯语言模型起步，让视觉从一开始就学习动作。沿一次长任务看计划、短期记忆和控制如何配合，再拆开 413 秒任务时长和每小时 30.6 次成功各自衡量什么。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+<!-- optional widgets, e.g. <script defer src="../assets/js/widgets/pagedkv.js"></script> -->
+</head>
+<!-- data-node = the registry node this paper belongs to (its "reading" field must point back to this file) -->
+<body data-root="../" data-page-kind="reading" data-track="physical-intelligence" data-node="pi1">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head"><div class="kicker">论文精读 · Physical Intelligence · 2026-12</div><h1>π1 怎样在长任务里记住计划，又及时调整手上的动作？</h1><p class="en-title">π1: Action-native pre-training for long-horizon reasoning and dexterous control</p><div class="paper-authors">Physical Intelligence</div><div class="paper-affil">团队署名 · 贡献者见技术报告第 19–20 页</div><div class="paper-pills"><a class="pill" href="https://www.pi.website/download/pi1.pdf">官方报告 ↗</a><a class="pill" href="https://www.pi.website/blog/pi1">项目页 ↗</a></div><div class="paper-stats" data-stats></div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">这部分按论文的章节顺序，用本站自己的话把整篇论文从头讲一遍。读懂某个概念需要的背景知识，会在第一次用到它之前单独讲清楚（青色框）。每个结论都尽量说出“因为什么、所以什么”。标“推算”的数字是本站根据论文数据算出来的，不是论文原话。每节末尾有英文原文的链接。</p>
+<div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读 · 给机器人一张配料单，它能记到封袋吗</h3>
+<div class="note-ask">装配一袋零件时，机器人多放了一颗螺丝。它能否发现数量不对、取出多余的一颗，再接着封袋称重？一次抓取的成功率能告诉我们多少？</div>
+<div class="note-pre">长任务需要多个相互依赖的步骤。前一步会改变现场，还可能留下相机已经看不见的事实。机器人需要记住哪些要求尚未完成，并在证据冲突时重新判断。</div>
+<p>想象袋口已经合上，零件数却还没核对。接下来最重要的动作可能是重新打开袋子。能否做出这种决定，取决于模型有没有保存数量要求，有没有发现刚才多拿了一件，以及是否知道眼下哪只手空着。π1 把这些问题分给变化速度不同的计算过程。</p>
+<figure class="paper-fig" id="fig-1"><div class="imgs one"><a href="pi1/fig/1.jpg"><img loading="lazy" src="pi1/fig/1.jpg" alt="图 1 · 两侧分别比较每小时成功数和物理任务时长，中间是任务例子。先辨认纵轴单位，再沿各代模型读变化。一个衡量单位实际时间里的产出，一个用人完成任务的时间刻画难度。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 1</a> · 怎么看？两侧分别比较每小时成功数和物理任务时长，中间是任务例子。先辨认纵轴单位，再沿各代模型读变化。一个衡量单位实际时间里的产出，一个用人完成任务的时间刻画难度。</figcaption></figure>
+<p>报告里最容易混淆的两个数是 413 秒和每小时 30.6 次。前者是按任务难度拟合出来的分界点，后者来自机器人用掉的实际时间。要看清系统改进了什么，必须把评价过程和机器人的执行过程各自走一遍。</p>
+<div class="note-warn">本文沿 Physical Intelligence 的 π1 技术报告展开。图中系统比较来自团队评测。公开的 openpi 没有给出这套 π1 的完整训练器、权重和异步服务实现。</div>
+</section>
+<section class="note"><h3 id="n-1">1 引言 · 一次失手为什么会改变余下的任务</h3>
+<div class="note-ask">一个机器人即使能完成绝大多数单步动作，为什么仍很难连续做完一份长工单？</div>
+<div class="note-pre">把动作完成后能否继续做下一步称为条件事件。所有步骤都成功的概率，要把每一步在先前步骤已成功条件下的概率相乘。</div>
+<p>教学推算中，假设每次在此前顺利的条件下都有 0.98 的成功概率，且一次失误就终止。两步成功率为 0.98×0.98，连续一百步为 \(0.98^{100}\approx13.3\%\)。这个乘法来自条件概率链式法则，不要求所有步骤相互独立。若每步失败后允许一次同等成功率的重试，两次都失败的概率为 0.02²，百步全过约为 \(0.9996^{100}\approx96.1\%\)。</p>
+<p>现实里第二次重试的条件往往更差。食物掉到地上就要换一块，零件掉回料盒可能还能再取。机器人必须先识别刚才出了什么事，才能决定是原地再试、换材料，还是回退到前一环节。</p>
+<figure class="paper-fig" id="fig-2"><div class="imgs one"><a href="pi1/fig/2.jpg"><img loading="lazy" src="pi1/fig/2.jpg" alt="图 2 · 看上下两组任务中的物体与双手。跨格追踪同一物体的位置变化，尤其是它离开视野后，哪条先前信息仍会影响下一次抓取。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 2</a> · 怎么看？看上下两组任务中的物体与双手。跨格追踪同一物体的位置变化，尤其是它离开视野后，哪条先前信息仍会影响下一次抓取。</figcaption></figure>
+<p>报告把动作学习提前到视觉与语言首次共同训练的阶段。这样图像编码器有机会保留握持、遮挡和接触变化。执行时又让文字计划和动作生成各按自己的速度更新，给现场纠错留出时间。</p>
+<div class="note-warn">上面的百步概率是假设算例。报告并未测得每一步恰好 98%，重试也需要时间，因而还要测每小时完成多少次。</div>
+</section>
+<section class="note"><h3 id="n-2">2 相关工作 · 哪些知识可以从图文模型继承</h3>
+<div class="note-ask">让一个能认出量角器的模型拿起贴在桌面上的量角器，它还缺什么信息？</div>
+<div class="note-pre">视觉编码器把像素压成少量向量。训练任务决定压缩时哪些差异值得保留。两张照片可以有完全相同的图注，却要求相反方向的手腕修正。</div>
+<p>一条路线从已有视觉语言模型出发，再接动作网络。<a href="pi0.html#n-4">π0</a> 让动作专家读取图文特征，<a href="pi05.html#n-4">π0.5</a> 再把子任务预测与动作监督结合。已有图文模型能认出工具，但视觉预训练时若从未要求判断薄边离桌沿还差多少，微调就要补回这些细节。</p>
+<p>另一条路线从视频生成出发。预测几帧以后物体将怎样移动，有助于理解推、拉、滑动的后果。视频里看得见的手势却未必能直接换算成本机的关节命令。π1 用真实动作约束视觉，并把未来视频当作训练时另一份监督。</p>
+<p>经验学习和记忆解决另两件事。示范里包含犹豫和绕行，模仿所有动作会一起学到这些低效选择。近期照片又会逐渐被挤出窗口，必须有办法留下与目标有关的事实。下一节分别追踪动作质量条件和文字记录在什么时刻起作用。</p>
+<div class="note-warn">前驱模型的公开实现能解释流匹配等共同思想。π1 的主干初始化、视觉训练和价值网络发生了变化，不能用旧版函数行号代替本报告的实现证据。</div>
+</section>
+<section class="note"><h3 id="n-3">3 模型 · 从看见物体到决定下一次抓取</h3>
+<div class="note-ask">称重发现零件包偏重时，系统怎样把秤上的读数、刚才的抓取和原始订单联系起来？哪些部分只在训练时工作？</div>
+<div class="note-pre">主干是各任务共用的网络。专家是带有独立参数的分支。注意力会把已读信息投影成用于匹配的键和用于取回内容的值，缓存这两组向量后，不同专家就能复用同一份上下文。</div>
+<figure class="paper-fig" id="fig-3"><div class="imgs one"><a href="pi1/fig/3.jpg"><img loading="lazy" src="pi1/fig/3.jpg" alt="图 3 · 从下方输入进入共享主干，再沿分支找到文字、生成专家和价值专家。区分训练增加的离散动作、未来视频与价值监督，以及部署所需的文字条件和连续动作。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 3</a> · 怎么看？从下方输入进入共享主干，再沿分支找到文字、生成专家和价值专家。区分训练增加的离散动作、未来视频与价值监督，以及部署所需的文字条件和连续动作。</figcaption></figure>
+<p>报告式 1 把历史写成 \((\ell,s,I)_{1:N}\)。其中包含文字、状态和图像。把第一条记录交给策略，再把第二条加入上下文，重复到第 N 条，就得到以历史为条件的策略。将输出按类型投影到文字、动作和图像三个位置，可写为</p>
+<p>$$(\hat\ell,\hat a,\hat I)=\pi((\ell,s,I)_{1:N}).$$</p>
+<p>这是输入输出约定。把它用于装袋，文字可以描述“取出多余零件”，动作是接下来手臂要执行的一段连续控制，预测图像对应执行后的场景。式子列出可以学习的输出，不要求每一轮执行时都生成一段视频。</p>
+<h4>3.1 视觉从第一天就看动作</h4>
+<p>主干语言部分用 Qwen3 8B 纯语言模型初始化。视觉从头训练 ViT-g/16，按 16×16 像素切块，再用可变分辨率的序列打包处理不同画面。教学推算中，224×224 的图像有 14×14=196 个图块，若两边同时翻倍就有 784 个。读细小刻度时提高分辨率有价值，但要付出更多序列计算。</p>
+<p>图文对齐和描述提供物体语义。动作预测把各坐标预测误差取绝对值再求和，例如预测 [0.2,0.7] 而真值为 [0.3,0.5]，误差为 0.1+0.2=0.3。动作对比目标还要求画面能区分匹配和不匹配的动作。框与关键点标注把语言落到位置，深度、表面法线和分割则约束哪里有边缘、表面朝向何方。图 16 的冻结特征测试会检验这些信息有没有留下。</p>
+<h4>3.2 六次观察之外，留下什么</h4>
+<p>滑动窗口保留当前多视图和此前五次按 1 Hz 取样的观察。按整秒举例，第 5 秒能看到第 0 至 5 秒，第 6 秒加入新观察后淘汰第 0 秒。六个采样点横跨五个一秒间隔。提示、元数据和动作质量条件始终保留。这样图像历史的单步开销不会随任务总时长持续增长。</p>
+<p>假设第 0 秒已经把两颗垫圈放进不透明的袋子。第 6 秒的窗口只能证明袋子还在。要知道里面有几颗，必须依赖较早留下的文字、重新打开袋子，或借助称重等新证据。固定窗口用可控的计算代价换来了遗忘风险。</p>
+<h4>3.3 让未来视频教动作，同时避免提前看到答案</h4>
+<p>训练时用冻结的视频变分自编码器把未来画面压成潜变量。潜变量是解码器可以还原成画面的数字表示。生成专家在一次前向中学习动作与未来视频两种连续量。动作位于控制空间，视频位于压缩后的特征空间。</p>
+<p>用统一的教学记号令 Y 分别取动作块或未来潜变量。取同形噪声 ε，定义 \(X_u=(1-u)\epsilon+uY\)。把 u 增加 h，两次位置相减为 \(h(Y-\epsilon)\)，除以 h 得到目标速度 \(Y-\epsilon\)。用网络预测速度并把各维偏差平方求和，就能从任意中间点监督，推理时按步长乘速度更新位置。</p>
+<p>例如一个标量从 −1 走到 3，在 u=0.25 时处于 0，理想速度为 4。再前进 0.1 到 0.4。这是流匹配的教学算例。动作使用沿袭 π0 的 Beta 时间采样，视频更偏向高噪声，迫使模型根据观察和动作推断场景变化。分开的时间条件让两支无需处在同一去噪进度。</p>
+<p>把条件记为 C，动作和视频分别记为 A、V。联合分布按定义可以拆为 \(p(A,V\mid C)=p(A\mid C)p(V\mid A,C)\)。对 V 积分，后一个因子积分为 1，只留下动作分布。报告的非对称注意力对应这一依赖关系。视频能读动作，动作不能读未来视频。这样执行时可以省去视频输出。若允许动作偷看带有终局信息的视频，关掉视频后输入条件就变了。</p>
+<p>同一个生成专家仍共享参数，所以视频误差能更新共用的计算层。知识隔离又在专家读取主干键值的位置截断回传。设缓存为 K，读取时使用数值相同、导数为零的副本。链式法则中经过该副本的梯度乘零，主干仍可从文字与离散动作等监督学习。前向读取限制和反向梯度限制在这里各有作用。</p>
+<p>时间投影跨层共享，每层另有初始为零的偏移，向均方根归一化注入噪声条件。多视角旋转位置编码让不同相机的时刻使用共同时间原点。报告还列出视频 self-flow 辅助损失，未给出足以逐行重建整个训练器的实现。</p>
+<h4>3.4 让动作质量成为可调条件</h4>
+<p>在同一状态下，直接夹起零件与连续抓空三次都可能最终成功。状态价值 V 描述照参考策略继续的回报，动作价值 Q 则固定先做哪段动作。把二者相减得到相对优势。比如预期回报从 0.55 提高到 0.75，优势为 0.20。若当前状态本来就值 0.90，同样的 0.75 反而低于平均。</p>
+<p>报告同时学习回报分布。一次转移得到即时奖励 r 后，把下一状态可能取得的回报乘折扣 γ 再加 r，得到用于更新当前估计的时序差分目标。教学例中 r=0.1，γ=0.9，后续可能为 0.4 或 0.8，两个目标就是 0.46 和 0.82。保留分布让模型能比较动作处于什么相对位置。</p>
+<p>π1 用连续分位条件 q 替代二元优劣标签。q=0 对应普通行为克隆，接近 1 时要求偏向高质量行为。若把十个候选按质量排序，第九名次附近可以直观理解为靠近高端，但报告没有给出据此直接计算线上 q 的完整采样程序。q 也没有“成功概率 90%”这样的含义。</p>
+<p>价值专家和策略同步训练，共享主干的上下文，减少单独再跑一遍视觉语言模型的成本。代价是质量估计也依赖训练覆盖。当袋子遮住关键物体时，价值专家可能和动作专家一起读错现场。</p>
+<h4>3.5 让计划跟得上手，又让手不必等计划</h4>
+<figure class="paper-fig" id="fig-4"><div class="imgs one"><a href="pi1/fig/4.jpg"><img loading="lazy" src="pi1/fig/4.jpg" alt="图 4 · 图 4 从任务指令往下读到文字记忆、任务判断和运动描述。对照不同层的文字粒度，分清一次改计划与一次改手势各自需要哪些输入。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 4</a> · 怎么看？图 4 从任务指令往下读到文字记忆、任务判断和运动描述。对照不同层的文字粒度，分清一次改计划与一次改手势各自需要哪些输入。</figcaption></figure>
+<p>任务层把文字记录分成计划和对象状态。它读取上次记录，描述现场和两只夹爪各拿着什么，用视觉证据判断上一步是否完成，修正记录，再检查目标可达、手是否空闲等前提。最后才发出一条短指令。已无关的内容可在更新中丢弃。</p>
+<p>运动层先描写接触关系，再描述几秒内要发生的变化，最后把目标拆到双手、底盘和躯干。假设袋口合拢，任务层仍要求移出多余螺丝，运动层可以先让左手撑开袋口，右手再靠近。动作专家读取最新的运动描述，以更高频率给出连续控制。</p>
+<p>报告举例每 1–2 秒更新任务推理，每 250 毫秒更新运动推理。推算一次任务更新之间约有 4–8 次运动判断。系统通过推理强度标记在快慢路径间切换，DFlash 草稿头提出候选供主模型验证。三条路径异步运行，手不必等一整段新计划写完才运动。</p>
+<div class="note-warn">异步会带来信息新旧不一致的风险。假如刚刚滑落，旧指令仍可能假设手中有物。报告给出更新机制与案例，未公布每种冲突下如何取消在途控制的完整调度代码。</div>
+</section>
+<section class="note"><h3 id="n-4">4 评测 · 413 秒到底是哪只钟走过的时间</h3>
+<div class="note-ask">机器人收拾一张桌子用了十分钟，为什么这次试验可能被算进“两分钟任务”？它做完一半时算不算越过阈值？</div>
+<div class="note-pre">评测有两只钟。遥操作员成功做完任务所需的时间用来刻画任务难度。机器人本身耗掉的墙钟时间用来计算每小时成功数。</div>
+<figure class="paper-fig" id="fig-5"><div class="imgs one"><a href="pi1/fig/5.jpg"><img loading="lazy" src="pi1/fig/5.jpg" alt="图 5 · 八处未见的家庭和商业环境有不同的杂物密度。先看目标附近有多少干扰物，再判断“找到指定物体”需要排除多少候选。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 5</a> · 怎么看？八处未见的家庭和商业环境有不同的杂物密度。先看目标附近有多少干扰物，再判断“找到指定物体”需要排除多少候选。</figcaption></figure>
+<figure class="paper-fig" id="fig-6"><div class="imgs one"><a href="pi1/fig/6.jpg"><img loading="lazy" src="pi1/fig/6.jpg" alt="图 6 · 六个例子按遥操作时间排列。先读时间与操作步数，再读任务要求。相同数量的步骤可能有完全不同的精度要求。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 6</a> · 怎么看？六个例子按遥操作时间排列。先读时间与操作步数，再读任务要求。相同数量的步骤可能有完全不同的精度要求。</figcaption></figure>
+<p>若任务有 m 次成功遥操作，耗时分别为 \(d_i\)，在对数尺度取平均再还原，得到 \(\exp(\sum_i\log d_i/m)=(\prod_i d_i)^{1/m}\)。两次为 60 秒和 240 秒，几何平均为 120 秒。即使机器人用了十分钟，这条记录的难度坐标仍是 120 秒。</p>
+<p>接着给每次试验算进度。报告 §4 将完成超过一半步骤定义为有意义进展。若总共八步，做到四步恰好 50%，尚未严格超过，做到五步才通过。把是否通过写为 \(B=\mathbf1[k/n>0.5]\)。在相似难度上估计通过概率，再找使 \(P(B=1\mid d)=0.5\) 的 d，这就是该节定义的物理任务时长。</p>
+<p>这是两道不同的 50% 门槛。教学例中，四次试验完成比例为 100%、62.5%、50%、0%，越过半程的比例为 2/4，平均进度却是 53.125%，全部完成仅 1/4。图 7 图注用进度随时长拟合来概括过程，图上小点是分桶展示。报告未给逐回合拟合代码，仅凭这些点无法精确重算交点。</p>
+<p>训练集如此大，作者另做提示相似性排查。按遥操作时长分四组，8–30 秒、30–60 秒、1–2.5 分钟、2.5–32 分钟对应的语义近似命中率约为 49%、21%、3% 和 0%。第三组是 75 项中 2 项，最长组为 75 项中 0 项。长任务更少出现相似整句，但其中的抓取和移动仍可来自熟悉技能。</p>
+<div class="note-warn">这项检查针对提示语义。它没有枚举每一张训练图像，也没有排除模型曾练过某个子步骤。</div>
+</section>
+<section class="note"><h3 id="n-5">5 实验 · 哪一部分真正延长了能做的任务</h3>
+<div class="note-ask">任务时长提高，可能来自更好的视觉、较少的失手、更多的推理时间，或者更强的纠错能力。报告怎样逐项检查？</div>
+<div class="note-pre">比较整套系统时先固定评测任务。研究单一部件时还要尽量匹配其他训练条件。跨代成绩和同代消融回答的问题不同。</div>
+<h4>5.1 同一批任务上看时长与吞吐量</h4>
+<figure class="paper-fig" id="fig-7"><div class="imgs one"><a href="pi1/fig/7.jpg"><img loading="lazy" src="pi1/fig/7.jpg" alt="图 7 · 左上纵向观察随难度增加而下降的曲线，右上看各代模型的时长，下面分开读任务进度与成功吞吐量。拟合使用全部回合，散点经过分桶。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 7</a> · 怎么看？左上纵向观察随难度增加而下降的曲线，右上看各代模型的时长，下面分开读任务进度与成功吞吐量。拟合使用全部回合，散点经过分桶。</figcaption></figure>
+<p>八个环境、三百多项提示、合计超过六百小时评测。每个模型都接受整套任务。π0.5、π0.7、π1 的时长分别为 8、39、413 秒。π1 两个中间版本为 71、130 秒。把 6 分 53 秒化成 6×60+53=413 秒，再除以 39 得到约 10.59 倍（推算）。</p>
+<p>成功吞吐量把成功次数除以实际评测小时数。三代分别为 3.3、9.9、30.6 次/小时。π1 相对 π0.7 为 30.6/9.9≈3.09 倍。换成单位成功消耗的总时间，3600/30.6≈118 秒，其中包含失败耗时。任务集中同时有很短和很长的项目，所以这个数可以小于 413 秒。</p>
+<p>报告还把 GPT-6.2 Astra 和 Fable 5.2 接入机器人，时长分别为 32、20 秒，吞吐量为 4.6、2.3 次/小时。它们的平均进度也较低，说明仅靠缩短推理等待还无法解释全部差距。外部接口与控制方式会影响这组系统比较。</p>
+<figure class="paper-fig" id="fig-8"><div class="imgs one"><a href="pi1/fig/8.jpg"><img loading="lazy" src="pi1/fig/8.jpg" alt="图 8 · 图 8 每列是一个环境，每行对应一档时长。图中按 30 秒、1 分钟、3 分钟分段，和第四节按分位数排查提示重合时的 2.5 分钟分界不同。格内任务是例子，百分数概括该格多项任务。最后一行仍有高低不同的进度，时长只能概括部分难度。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 8</a> · 怎么看？图 8 每列是一个环境，每行对应一档时长。图中按 30 秒、1 分钟、3 分钟分段，和第四节按分位数排查提示重合时的 2.5 分钟分界不同。格内任务是例子，百分数概括该格多项任务。最后一行仍有高低不同的进度，时长只能概括部分难度。</figcaption></figure>
+<figure class="paper-fig" id="fig-9"><div class="imgs one"><a href="pi1/fig/9.jpg"><img loading="lazy" src="pi1/fig/9.jpg" alt="图 9 · 图 9 上排从开始画面读到计划，再看结束画面，检查滑落后有没有重新选择。下排追踪贴桌的量角器如何先滑到桌边，让夹爪有进入空间。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 9</a> · 怎么看？图 9 上排从开始画面读到计划，再看结束画面，检查滑落后有没有重新选择。下排追踪贴桌的量角器如何先滑到桌边，让夹爪有进入空间。</figcaption></figure>
+<h4>5.2 六项长任务各自怎样计分</h4>
+<figure class="paper-fig" id="fig-10"><div class="imgs one"><a href="pi1/fig/10.jpg"><img loading="lazy" src="pi1/fig/10.jpg" alt="图 10 · 图 10 依次观察电线束、配件包与食品操作。中间两排可看到移除多拿的物品和舍弃掉落食物。只有对比出错前后，才能把恢复与一次做对区分开。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 10</a> · 怎么看？图 10 依次观察电线束、配件包与食品操作。中间两排可看到移除多拿的物品和舍弃掉落食物。只有对比出错前后，才能把恢复与一次做对区分开。</figcaption></figure>
+<p>拆购物袋要按类别安置十二件物品，用正确放置比例计分。整理衣物要区分干净与待洗，并在需要时重新折叠。备餐考验陌生厨房里理解新食谱。这类测试主要问遇到新要求时能否把技能重新组合。</p>
+<p>另外几项涉及专门训练。制作线束先按指定长度、颜色与线规选择导线，再测量、裁切、剥线和焊接到指定接头。选错接头后，即使后续焊得稳也无法满足工单。配件包要按数量装入螺丝、垫圈和工具，封袋再称重。调咖啡则要看萃取时间，调整研磨刻度、压粉、再试，并处理残留粉饼。咖啡目标在微调分布内。</p>
+<figure class="paper-fig" id="fig-11"><div class="imgs one"><a href="pi1/fig/11.jpg"><img loading="lazy" src="pi1/fig/11.jpg" alt="图 11 · 图 11 前几组读进度或放对比例，越高越好。最右的咖啡读时间误差，越低越好。括号时长来自 π1 成功或接近成功回合的实际用时中位数，与图 7 的人类时间不同。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 11</a> · 怎么看？图 11 前几组读进度或放对比例，越高越好。最右的咖啡读时间误差，越低越好。括号时长来自 π1 成功或接近成功回合的实际用时中位数，与图 7 的人类时间不同。</figcaption></figure>
+<p>咖啡即使没做出一杯也按上限 12 秒计误差。π1 的平均误差为 2.1 秒，对照约 12.0 和 11.4 秒。按 2.1/11.4≈18.4% 推算，误差降到该对照的五分之一以内。上限让严重失败都压到同一数值，因此不能由均值反推出没出杯的次数。</p>
+<h4>5.3 换一具机身</h4>
+<figure class="paper-fig" id="fig-12"><div class="imgs one"><a href="pi1/fig/12.jpg"><img loading="lazy" src="pi1/fig/12.jpg" alt="图 12 · 左侧仿真包含 FANUC、Flexiv 等单臂或双臂配置，右侧是真实 Dexmate Vega-1P 与 FANUC CRX-30iA。比较臂长、视角和可达范围，想想同一个夹取目标要怎样重定位。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 12</a> · 怎么看？左侧仿真包含 FANUC、Flexiv 等单臂或双臂配置，右侧是真实 Dexmate Vega-1P 与 FANUC CRX-30iA。比较臂长、视角和可达范围，想想同一个夹取目标要怎样重定位。</figcaption></figure>
+<figure class="paper-fig" id="fig-13"><div class="imgs one"><a href="pi1/fig/13.jpg"><img loading="lazy" src="pi1/fig/13.jpg" alt="图 13 · 图 13 先在仿真中以见过的 ARX 为参照，再看陌生平台的相对下降。右侧另读两台真机上的平均进度。相对下降和绝对进度有不同分母。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 13</a> · 怎么看？图 13 先在仿真中以见过的 ARX 为参照，再看陌生平台的相对下降。右侧另读两台真机上的平均进度。相对下降和绝对进度有不同分母。</figcaption></figure>
+<p>若熟悉平台成绩为 b、新平台为 c，相对下降为 \((b-c)/b\)。π1 开启推理时在仿真中下降约 25%，π0.7 超过 90%。两台新真机上 π1 平均进度均超过 90%。这组以简单操作检验零样本迁移，不能据此承诺新机械臂直接完成整套线束。</p>
+<h4>5.4 只问图像问题，优势还在吗</h4>
+<p>表 1 将 56 个测试拆成 18 个内部与 38 个公开基准。内部部分覆盖状态估计、物体识别、空间推理和任务推理，数量分别为 8、4、3、3。每个基准先算自己的分数，再把 56 个分数相加除以 56。因此内部与公开均值若分别为 a、b，总均值为 \((18a+38b)/56\)，直接取两者平均会高估内部集合的权重。</p>
+<figure class="paper-fig" id="fig-14"><div class="imgs one"><a href="pi1/fig/14.jpg"><img loading="lazy" src="pi1/fig/14.jpg" alt="图 14 · 图 14 先读整体、内部、公开三组平均，再分别看真机每小时成功数和对数轴上的单题延迟。问答得分的一个百分点无法换算成每小时多完成几次。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 14</a> · 怎么看？图 14 先读整体、内部、公开三组平均，再分别看真机每小时成功数和对数轴上的单题延迟。问答得分的一个百分点无法换算成每小时多完成几次。</figcaption></figure>
+<figure class="paper-fig" id="fig-15"><div class="imgs one"><a href="pi1/fig/15.jpg"><img loading="lazy" src="pi1/fig/15.jpg" alt="图 15 · 图 15 按能力类别展开。比较同一小图中的排序，检查某个模型是否只在状态识别或几何定位占优，再回到总体均值。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 15</a> · 怎么看？图 15 按能力类别展开。比较同一小图中的排序，检查某个模型是否只在状态识别或几何定位占优，再回到总体均值。</figcaption></figure>
+<p>表 2 给了可交叉检验的反例。π1 在 RoboSpatial 得 83.6，Gemini 4 Carbon 为 81.7。转到 RefSpatial，前者 76.2，后者 92.9。两项差距分别为 +1.9 和 −16.7 分（推算）。同一对模型换题就会交换次序。表中转引其他实验室的行还可能使用不同划分或指标。</p>
+<h4>5.5 固定样本量，拆掉一个部件</h4>
+<figure class="paper-fig" id="fig-16"><div class="imgs one"><a href="pi1/fig/16.jpg"><img loading="lazy" src="pi1/fig/16.jpg" alt="图 16 · 图 16 冻结视觉编码器，另训小型读出器，从同一份特征预测深度、夹爪状态或动作。分类看准确率，动作看绝对误差。读得出接触信息与控制器能否用好它仍是两件事。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 16</a> · 怎么看？图 16 冻结视觉编码器，另训小型读出器，从同一份特征预测深度、夹爪状态或动作。分类看准确率，动作看绝对误差。读得出接触信息与控制器能否用好它仍是两件事。</figcaption></figure>
+<figure class="paper-fig" id="fig-17"><div class="imgs one"><a href="pi1/fig/17.jpg"><img loading="lazy" src="pi1/fig/17.jpg" alt="图 17 · 图 17 黄色为完整模型，蓝色换回已有 Qwen3-VL，粉色关闭推理，绿色去掉视频共训，紫色去掉优势条件。左半短任务有五组，右半长任务只复测三组。"></a></div><figcaption><a href="https://www.pi.website/download/pi1.pdf">原文图 17</a> · 怎么看？图 17 黄色为完整模型，蓝色换回已有 Qwen3-VL，粉色关闭推理，绿色去掉视频共训，紫色去掉优势条件。左半短任务有五组，右半长任务只复测三组。</figcaption></figure>
+<p>短任务中，完整系统进度 83%、每小时成功 49.9 次。换主干后为 73% 和 36.4，关闭推理为 78% 和 41.7，去视频为 76% 和 44.0，去优势条件为 79% 和 44.8。作者匹配机器人训练样本数。替换主干仍保留视频、强化学习与分层推理，比较的是整套多模态预训练起点的影响。</p>
+<p>长任务中，完整系统为 79% 和 9.8，关闭推理为 71% 和 6.5，换主干为 59% 和 3.4。与关闭推理相比，完整系统进度高 8 个百分点，吞吐量高约 51%（推算）。多做推理也能更快，是因为少一次抓空或返工可能省下更多执行时间。但图中没有单列每种错误节约了几秒。</p>
+<div class="note-warn">作者先在短任务筛选影响较大的改动，再做长任务复测。没有长任务的去视频与去优势两栏。图 17 的 9.8 与图 7 的 30.6 使用不同任务集合，也不能按大小判断系统退化。</div>
+</section>
+<section class="note"><h3 id="n-6">6 讨论 · 再多做一个小时会先遇到什么问题</h3>
+<div class="note-ask">如果要把一次装袋扩展为整班连续作业，现有测试还缺哪一类证据？</div>
+<div class="note-pre">一次错误可以有三种后果。原地重试能恢复、回退若干步能恢复，或者必须由人接管。平均进度会把这三种情况压在同一条数轴上。</div>
+<p>回到配件包。假设记录写着垫圈已齐，秤却偏轻。模型应先检查秤是否归零，再检查是否错放零件。如果文字记录和称重互相冲突，滑动窗口可能早已看不到装袋瞬间。此时能否主动重新取得证据，比能否复述旧计划更关键。</p>
+<p>报告把持续从部署经验学习、更长记忆和稳健恢复列为后续问题。若要区分这三项，可以在完成一半时改变物品位置，分别记录多久发现异常、是否重做已完成步骤、能否无需接管恢复，以及恢复花了多少时间。这是本站提出的验证设计，尚无对应实测结果。</p>
+<div class="note-warn">报告正文到第六节，随后是表 2、贡献者、致谢与参考文献。没有单列提供训练混合比例、拟合程序和服务调度实现的复现附录。</div>
+</section>
+<section class="note"><h3 id="n-impact">后来怎么样了</h3>
+<div class="note-ask">如果只能先复核一项结果，怎样区分读图能确认的结论与还要等待数据的结论？</div>
+<p>图 17 能直接核算各组进度差和吞吐量比。要重建 413 秒，还需要每个任务的遥操作时间、回合步骤评分和曲线拟合方法。要验证模型内的因果路径，则需要发布对应权重与训练配置。<a href="https://github.com/Physical-Intelligence/openpi/tree/215abfb217dbac7d5f1273282331b9b1866c0479">此次检查的官方代码快照</a>可用于回看前代动作生成，未提供 π1 全链路。</p>
+<div class="note-warn">最有把握的结论限于这套评测中的相对改善。多小时连续无人接管仍是报告提出的后续目标。</div>
+</section></div><h2 id="authors">作者</h2><div class="author-cards"><div class="author-card"><b><a href="https://www.pi.website/">Physical Intelligence</a></b><div class="aff">通用机器人研究</div>报告首页以机构署名，文末 Contributors 列出个人贡献者。</div></div><h2 id="impact">影响力</h2><p>Physical Intelligence 技术报告 · 报告将跨代系统放进同一组真实环境测试。独立复验还需要逐回合记录、评分和训练划分。</p><h2 id="more">延伸阅读</h2><a href="pi0.html">π0 精读</a> · <a href="pi05.html">π0.5 精读</a> · <a href="pi-family.html">π 家族联合精读</a> · <a href="../index.html">返回书架</a><p class="license-note">中文研究笔记。图 1–17 取自<a href="https://www.pi.website/download/pi1.pdf">原论文 PDF</a>，图版未单列许可，权利归原作者。点击图片查看大图。</p></main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

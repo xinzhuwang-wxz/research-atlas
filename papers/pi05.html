@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Copy to papers/<slug>.html. Fixed practice: see AGENTS.md "论文精读页（固定做法）". Reference: papers/vllm.html -->
+<title>π0.5 第一次走进陌生厨房，怎么知道下一步做什么？ 精读</title>
+<meta name="description" content="第一次走进陌生厨房，机器人如何决定先收哪件东西？π0.5 把子任务预测与连续控制交给共享模型，再用地点数量和数据消融检验泛化从何而来。">
+<script>try{var t=localStorage.getItem("atlas-theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="../assets/css/atlas.css">
+<script defer src="../registry.js"></script>
+<script defer src="metrics.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="../assets/js/atlas.js"></script>
+<script defer src="../assets/js/papers.js"></script>
+<!-- optional widgets, e.g. <script defer src="../assets/js/widgets/pagedkv.js"></script> -->
+</head>
+<!-- data-node = the registry node this paper belongs to (its "reading" field must point back to this file) -->
+<body data-root="../" data-page-kind="reading" data-track="physical-intelligence" data-node="pi05">
+<header id="site-header"></header>
+<svg class="atlas-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-2)"/></marker>
+  <marker id="ah-enc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-enc)"/></marker>
+  <marker id="ah-tgt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-tgt)"/></marker>
+  <marker id="ah-pred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-pred)"/></marker>
+  <marker id="ah-loss" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-loss)"/></marker>
+  <marker id="ah-act" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-act)"/></marker>
+  <marker id="ah-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c-reg)"/></marker>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--surface-3)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--c-mask);stroke-width:2.2"/></pattern>
+</defs></svg>
+<div class="layout">
+<nav class="toc" aria-label="目录"></nav>
+<main class="content">
+
+<div class="paper-head"><div class="kicker">论文精读 · Physical Intelligence · 2025-04</div><h1>π0.5 第一次走进陌生厨房，怎么知道下一步做什么？</h1><p class="en-title">π0.5: a Vision-Language-Action Model with Open-World Generalization</p><div class="paper-authors">Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, Ury Zhilinsky</div><div class="paper-affil">Physical Intelligence</div><div class="paper-pills"><a class="pill" href="https://arxiv.org/abs/2504.16054">2504.16054 ↗</a><a class="pill" href="https://www.pi.website/blog/pi05">项目页 ↗</a></div><div class="paper-stats" data-stats></div>
+  <div class="read-ctl">
+    <span class="seg" role="group" aria-label="阅读状态"><button type="button" data-status="unread">未读</button><button type="button" data-status="reading">在读</button><button type="button" data-status="done">已读</button></span>
+    <button class="btn" type="button" data-fav>☆ 收藏</button>
+    <span class="read-progress" aria-hidden="true"><i></i></span><span class="read-pct"></span>
+    <button class="btn primary" type="button" data-resume hidden>回到上次读到的位置</button>
+  </div>
+  <p class="w-note" style="margin-top:6px">阅读状态、进度与收藏只保存在你的浏览器里。</p>
+</div>
+
+<h2 id="notes">逐节精读</h2>
+<p class="notes-intro">这部分按论文的章节顺序，用本站自己的话把整篇论文从头讲一遍。读懂某个概念需要的背景知识，会在第一次用到它之前单独讲清楚（青色框）。每个结论都尽量说出“因为什么、所以什么”。标“推算”的数字是本站根据论文数据算出来的，不是论文原话。每节末尾有英文原文的链接。</p>
+<div id="notes-body">
+<section class="note"><h3 id="n-0">0 导读 · 把剪刀收进抽屉，哪一步最难</h3>
+<div class="note-ask">机器人进了新厨房，面前是五件东西。人说“把剪刀收进抽屉”，它应该先伸手拿剪刀，还是先拉开抽屉？这两种决定分别需要什么经验？</div>
+<div class="note-pre">视觉语言动作模型把图像、语言和机器人自身状态转成动作。把“收拾厨房”拆成“打开抽屉”这样的短指令叫高层推理。把短指令变成底盘和手臂的控制量叫低层控制。</div>
+<p>剪刀的类别可以从图片问答学来。拉开抽屉时后退多少，要看夹爪与把手的相对位置。手里已经拿了东西，又该用哪只手开抽屉？这还涉及先后顺序。π0.5 让几种经验在同一个模型里相遇，再分别考察选物、操作和规划。</p>
+<figure class="paper-fig" id="fig-1"><div class="imgs one"><a href="pi05/fig/1.jpg"><img loading="lazy" src="pi05/fig/1.jpg" alt="图 1 · 中央是未见住宅中的机器人。对照左右两边不同来源的监督，注意有些样本只标物体或文字，有些才有连续关节记录。训练要允许它们各自提供能回答的问题。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 1</a> · 怎么看？中央是未见住宅中的机器人。对照左右两边不同来源的监督，注意有些样本只标物体或文字，有些才有连续关节记录。训练要允许它们各自提供能回答的问题。</figcaption></figure>
+<p>论文最值得复查的数字是 97.6%。第一阶段中这么大比例的数据来自目标家庭移动操作以外的来源。按补集推算，直接对应的只有 2.4%。这些辅助数据能否弥补目标示范少的问题，要看拿掉某一种之后，哪一类错误先增加。</p>
+<div class="note-warn">这里的开放世界主要通过新住宅、新布局和新物体来检验。定量任务仍有明确的目标和评分表。</div>
+</section>
+<section class="note"><h3 id="n-1">1 引言 · 为什么在一个家里练熟还不够</h3>
+<div class="note-ask">录下几百小时家庭操作后，模型为什么仍可能把“去水池”理解为向左转？</div>
+<div class="note-pre">如果训练里水池总在左侧，朝左和寻找水池都能提高训练成绩。只有换到水池在右边的房间，才容易看出模型使用了哪条线索。</div>
+<p>团队有约 400 小时多住宅移动操作数据。增加同一厨房里的演示可以覆盖更多手腕角度，却很难打破水池与墙角的固定关系。跨地点数据改变空间布局，其他机型的数据改变观察高度，网络图像把名称与更多外观联系起来。三种变化能约束不同的错误捷径。</p>
+<figure class="paper-fig" id="fig-2"><div class="imgs one"><a href="pi05/fig/2.jpg"><img loading="lazy" src="pi05/fig/2.jpg" alt="图 2 · 沿连续图像看一次厨房清理。总要求同时包含关柜门、收物、擦拭和放餐具。成功抓住一只盘子以后，画面已经改变，模型要根据新状态决定还剩哪一项。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 2</a> · 怎么看？沿连续图像看一次厨房清理。总要求同时包含关柜门、收物、擦拭和放餐具。成功抓住一只盘子以后，画面已经改变，模型要根据新状态决定还剩哪一项。</figcaption></figure>
+<p>因此作者把任务表达也列为学习目标。人说“清理台面”时，数据里若另有“拿盘子”的标注，模型就能练习从总体要求和当前画面选择具体动作。部署时共享的参数又能读回这段文字，生成接下来的运动。</p>
+<div class="note-warn">数据来源之间同时存在平台、任务和数量差异。判断地点多样性的作用，需要专门控制看过的样本数。</div>
+</section>
+<section class="note"><h3 id="n-2">2 相关工作 · 谁来决定下一个子任务</h3>
+<div class="note-ask">把大语言模型接到一个抓取策略上，也能先说再做。为什么还要让同一组参数学习两种输出？</div>
+<div class="note-pre">分层策略需要一个接口。若高层说“复原台面”，低层只学过“把杯子放进水槽”，文字在语义上合理，执行端依然可能找不到对应动作。</div>
+<p>独立规划器能利用常识，但可能看不出门已经拉开，或者提出超出手臂范围的选择。端到端策略可直接利用传感器，却难让人检查它究竟打算拿哪件东西。π0.5 把子任务保留成可读文本，同时让预测文字和执行文字的两条路径共享表征。</p>
+<p>另一条研究线讨论动作如何进入语言模型。逐关节预测符号能沿用成熟的文本训练，长轨迹逐个解码却会拖慢响应。连续动作一次可以覆盖多个时刻，但只用这种监督又无法直接训练看图问答。作者因此把训练时便于混合的表示和部署时便于快速生成的表示都保留下来。</p>
+<div class="note-warn">共享权重仍允许分两次调用。同一个模型会给出两种输出，并不保证第一步的文字正确，第二步也可能把一个错误选择执行得很准确。</div>
+</section>
+<section class="note"><h3 id="n-3">3 预备知识 · 同一幅图像怎样支持两次预测</h3>
+<div class="note-ask">有人只提供图片和框，有人提供完整轨迹。缺了动作的图片怎样参与训练，才不会被误当成“保持静止”的示范？</div>
+<div class="note-pre">一个 token 是序列中的一个位置。它可以承载一个词、一块图像的特征或一个时刻的连续动作。注意力掩码规定每个位置能读取哪些位置，位置编号告诉网络它们的顺序。</div>
+<p>把当前观测记作 o，总要求记作 ℓ，子任务记作 s，动作块记作 A。按联合概率的定义，先取得某个子任务，再取得与它相容的动作，概率相乘。若不观察 s，就把互斥选项加起来。</p>
+<p>$$p(A,s\mid o,\ell)=p(s\mid o,\ell)p(A\mid s,o,\ell),\qquad p(A\mid o,\ell)=\sum_s p(A,s\mid o,\ell).$$</p>
+<p>教学推算中若“先开抽屉”的概率为 0.6，在这个选择下手伸向把手的概率为 0.9，另一选择下为 0.1，则总体概率为 0.6×0.9+0.4×0.1=0.58。真正运行时先产生一条文字，再按它执行。取最可能的文字会得到第一支的 0.9。这个差别说明显式决定会改变行为。</p>
+<p>图片问答样本只对回答位置计分。动作样本可以把轨迹编码为符号，也可在动作位置监督连续速度。训练一个共享网络时，不同样本更新重叠的参数，即使图片本身从未赋过一个关节角。</p>
+<div class="note-warn">概率分解帮助理解调用次序。实际推理没有枚举所有自然语言句子求和，训练也没有为每条网络样本补造机器人动作。</div>
+</section>
+<section class="note"><h3 id="n-4">4 模型与训练 · 为什么先学符号，再接连续动作专家</h3>
+<div class="note-ask">假如同一段抓取既能写成符号，又能保留成浮点数组，模型会不会直接偷看另一份答案？</div>
+<div class="note-pre">动作块把接下来的 H 个时刻排成 H×d 的矩阵，d 是平台动作维度。FAST 沿每个维度的时间轴做离散余弦变换，再量化系数并压缩重复符号。这样相邻时刻的重复信息只需表达少数几次。</div>
+<figure class="paper-fig" id="fig-3"><div class="imgs one"><a href="pi05/fig/3.jpg"><img loading="lazy" src="pi05/fig/3.jpg" alt="图 3 · 按左右阶段看图 3。先沿上方主干找到离散动作和语言，再看何时加入下方动作专家。最右端先产生子任务，再把子任务作为条件交给连续分支。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 3</a> · 怎么看？按左右阶段看图 3。先沿上方主干找到离散动作和语言，再看何时加入下方动作专家。最右端先产生子任务，再把子任务作为条件交给连续分支。</figcaption></figure>
+<h4>一段轨迹有两种读法</h4>
+<p>取两个时刻的标量 0.2、0.4 作教学例。两条正交基是同向的 \((1,1)/\sqrt2\) 与反向的 \((1,-1)/\sqrt2\)。分别点乘得到 \(0.6/\sqrt2\) 和 \(-0.2/\sqrt2\)。两数相加再除以 \(\sqrt2\) 还原 0.2，相减再除以 \(\sqrt2\) 还原 0.4。若两个时刻相同，第二个系数就变成零。较长的平滑轨迹通常也有许多很小的系数，量化后便于压缩。突然接触时高频细节更重要，粗量化会损失它们。</p>
+<p>第一阶段让模型预测正确符号。设第 j 个正确符号的条件概率为 \(p_j\)，整串概率由链式法则写成连乘。取负对数，得到交叉熵 \(H=-\sum_j\log p_j\)。两个正确符号概率为 0.8、0.5 时，合计损失为 \(-\log 0.4\approx0.916\)。错误越自信，正确符号概率越小，惩罚越大。</p>
+<h4>把式 1 的两个方向核对清楚</h4>
+<p>第二阶段加入随机初始化的动作专家。给真实块 A 和等形高斯噪声 ω 构造 \(X_\tau=\tau A+(1-\tau)\omega\)。把括号展开成 \(\omega+\tau(A-\omega)\)，对 τ 求导得到 A−ω。原文式 1 的监督却写作 ω−A，它对应反向时间 \(r=1-\tau\)。代回得 \(X_r=r\omega+(1-r)A\)，此时导数正是 ω−A。</p>
+<p>$$L=\mathbb E\left[H+\alpha\left\|(\omega-A)-f^a_\theta(X_r,o,\ell)\right\|_2^2\right].$$</p>
+<p>这是把式 1 的动作项统一到噪声时间后的写法。例中若只剩一维速度误差 0.2，平方为 0.04，α=10 时加 0.4，和上面的符号损失合计约 1.316（推算，忽略批次归约）。α 控制损失的相对尺度，不能把 10 解读为十条动作对一条文本。</p>
+<h4>哪些数据在哪个阶段出现</h4>
+<figure class="paper-fig" id="fig-4"><div class="imgs one"><a href="pi05/fig/4.jpg"><img loading="lazy" src="pi05/fig/4.jpg" alt="图 4 · 横向比较预训练与后训练，纵向看同类任务怎样换房间、换机身。只有文字的样本仍可走上方符号预测路径。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 4</a> · 怎么看？横向比较预训练与后训练，纵向看同类任务怎样换房间、换机身。只有文字的样本仍可走上方符号预测路径。</figcaption></figure>
+<p>MM 是多处环境的移动双臂记录，包含底盘靠近台面的过程。ME 把固定机械臂带进不同环境，保留家庭外观的变化。CE 来自多种实验室机器人，增加抓取和操作的种类。HL 直接监督当前应选的子任务。WD 用描述、问答和目标定位把常见物体名称与视觉证据相连。</p>
+<p>不同记录可能指定关节目标，也可能指定末端位姿。模型从提示中的控制模式区分二者。每个数据集按维度取第 1 和第 99 百分位 L、U。线性映射先减 L、再除以跨度、最后从单位区间拉伸到 [−1,1]，即 \(2(x-L)/(U-L)-1\)。若 L=2、U=6、x=5，结果为 0.5。常量维的跨度为零，不能直接套这个算例。</p>
+<p>预训练 28 万步时 α=0，离散动作、问答和文字共用下一符号预测。后训练 8 万步时 α=10，保留文字监督，动作使用 MM 和 ME 中成功且长度低于阈值的回合，同时保留 WD 和相应 HL。专家在机器人执行中给出的口头指令 VI 补充了“此刻该提醒什么”。例如手上已经有盘子时，人更可能要求移到水池，而不会重新让它找盘子。</p>
+<figure class="paper-fig" id="fig-5"><div class="imgs one"><a href="pi05/fig/5.jpg"><img loading="lazy" src="pi05/fig/5.jpg" alt="图 5 · 沿机身从腕部相机看到前后相机、升降机构和底盘。取物改变手臂构型，接近抽屉还要控制底盘平移与转动。四个视角并非四条独立轨迹。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 5</a> · 怎么看？沿机身从腕部相机看到前后相机、升降机构和底盘。取物改变手臂构型，接近抽屉还要控制底盘平移与转动。四个视角并非四条独立轨迹。</figcaption></figure>
+<p>部署先自回归地产生文字，再做十步连续生成。论文动作块有 50 行，按 50 Hz 换算覆盖一秒。预测跨度并不指定必须一次执行完多少行。</p>
+<h4>在发布的实现里定位状态和时间</h4>
+<p><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/README.md#L8">openpi 的版本说明</a>写明发布版经过知识隔离训练，训练与推理只支持流匹配头。下面能追到连续控制路径。完整的 HL 解码、六类数据调度和式 1 的联合训练不能从这个入口还原。</p>
+<h4>沿 openpi 的 JAX 路径走一遍</h4><p>以下用公开配置做教学推算。<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/training/config.py#L630">pi05_droid</a> 主动把预测长度改成 15。取一条抓杯指令，假设归一化状态的前三项为 −1、0、0.5。<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/policies/policy_config.py#L75-L94">create_trained_policy</a> 把权重、归一化统计和机器人适配器装进 Policy。<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/policies/policy.py#L67-L106">infer</a> 在第 71 行变换输入并在随后增加批维，第 94 行调用采样器，第 102 行用输出变换还原机器人接口。下文的 32 是<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0_config.py#L25-L40">统一的模型宽度</a>，包含填充位。</p><details><summary>构造主干和动作专家 · L73–80</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L73-L80">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 构造主干和动作专家
+ 73          llm = nnx_bridge.ToNNX(  # 把 Flax 模块包装为 NNX 对象
+ 74              _gemma.Module(  # 建立同一个 Transformer
+ 75                  configs=[paligemma_config, action_expert_config],  # 同时传入主干和动作专家配置
+ 76                  embed_dtype=config.dtype,  # 沿用配置指定的特征精度
+ 77                  adarms=config.pi05,  # 选择是否使用自适应归一化
+ 78              )  # 结束内部构造
+ 79          )  # 得到桥接模块
+ 80          llm.lazy_init(rngs=rngs, method=&quot;init&quot;, use_adarms=[False, True] if config.pi05 else [False, False])  # 只为开启该选项的动作专家初始化条件分支
+</code></pre></details><details><summary>从相机图像进入前缀 · L113–116</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L113-L116">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 从相机图像进入前缀
+113          for name in obs.images:  # 逐个读取相机视角
+114              image_tokens, _ = self.PaliGemma.img(obs.images[name], train=False)  # 调用图像编码器，保留空间序列
+116              tokens.append(image_tokens)  # 追加当前视角的图块
+</code></pre></details><details><summary>图块和指令进入同一序列 · L128–134</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L128-L134">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 图块和指令进入同一序列
+128          if obs.tokenized_prompt is not None:  # 检查是否提供了提示
+129              tokenized_inputs = self.PaliGemma.llm(obs.tokenized_prompt, method=&quot;embed&quot;)  # 查主干词表取得文字向量
+130              tokens.append(tokenized_inputs)  # 接在图像后
+131              input_mask.append(obs.tokenized_prompt_mask)  # 保留哪些位置有真实文字
+133              ar_mask += [False] * tokenized_inputs.shape[1]  # 沿用图像组号
+134          tokens = jnp.concatenate(tokens, axis=1)  # 沿长度合并所有前缀
+</code></pre></details><p>第 81–92 行建立不做全局池化的 SigLIP So400m/14 和动作输入投影。取 224×224 的图像，单边 224/14=16 个图块，每视角 256 个位置。三个视角共 768 个，再拼上补齐后的 200 个提示位置，前缀长 968（推算）。第 117–125 行把每个视角的有效标记复制到所有图块。即使某一台相机缺失，数组也能保持等长，后续由掩码排除对应列。</p><details><summary>从连续状态构造语言前缀 · L26–29</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/tokenizer.py#L26-L29">models/tokenizer.py · 215abfb</a></p><pre><code class="lang-py"># 从连续状态构造语言前缀
+ 26              discretized_state = np.digitize(state, bins=np.linspace(-1, 1, 256 + 1)[:-1]) - 1  # 用 256 个左端点查箱，减一后从零编号
+ 27              state_str = &quot; &quot;.join(map(str, discretized_state))  # 得到以空格分隔的数字串
+ 28              full_prompt = f&quot;Task: {cleaned_text}, State: {state_str};\nAction: &quot;  # 把状态放到任务和动作提示之间
+ 29              tokens = self._tokenizer.encode(full_prompt, add_bos=True)  # 加序列起点，编码整个提示
+</code></pre></details><p>区间宽 2/256，所以这三个数变成 0、128、192。它们在字符串里是三组数字，分词后长度由词表决定。状态 0.001 仍落在第 128 箱，细小差异从这条路径消失。若漏传 state，分词器会走普通指令分支。此时动作专家又因 pi05=True 跳过独立状态位置，输入就少了一条反馈通路。</p><details><summary>时间怎样进入动作专家 · L164–169</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L164-L169">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 时间怎样进入动作专家
+164              time_emb = self.time_mlp_in(time_emb)  # 投影正弦时间编码
+165              time_emb = nnx.swish(time_emb)  # 平滑非线性
+166              time_emb = self.time_mlp_out(time_emb)  # 再投影到专家宽度
+167              time_emb = nnx.swish(time_emb)  # 输出时间条件
+168              action_expert_tokens = action_tokens  # 动作序列保留 15 个位置
+169              adarms_cond = time_emb  # 把时间单独交给各层归一化
+</code></pre></details><details><summary>从分组标记构造可见矩阵 · L40–42</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L40-L42">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 从分组标记构造可见矩阵
+ 40      mask_ar = jnp.broadcast_to(mask_ar, input_mask.shape)  # 把分组起点扩展到批次
+ 41      cumsum = jnp.cumsum(mask_ar, axis=1)  # 沿序列累加得到组号
+ 42      attn_mask = cumsum[:, None, :] &lt;= cumsum[:, :, None]  # 键组号不大于查询组号才可见
+</code></pre></details><p>用两个前缀和两个动作缩小演示。起点 [0,0,1,0] 得到组号 [0,0,1,1]。末两行都能读四列，前两行只能读前两列。图 18 的另一支 FAST 监督在公开流头路径里没有出现。</p><details><summary>两组不同宽度的特征在注意力头里相遇 · L201–206</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py#L201-L206">models/gemma.py · 215abfb</a></p><pre><code class="lang-py"># 两组不同宽度的特征在注意力头里相遇
+201          q, k, v = (jnp.concatenate(y, axis=1) for y in zip(*qkvs, strict=True))  # 把各专家的查询、键、值分别按序列连接
+203          q = _apply_rope(q, positions=positions)  # 按位置旋转查询
+204          q *= self.configs[0].head_dim ** -0.5  # 用头维度的平方根缩放点积
+206          k = _apply_rope(k, positions=positions)  # 给键施加对应位置旋转
+</code></pre></details><details><summary>缓存只延长被读取的序列 · L211–217</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py#L211-L217">models/gemma.py · 215abfb</a></p><pre><code class="lang-py"># 缓存只延长被读取的序列
+211          if kv_cache is not None:  # 仅在传入历史时读取缓存
+212              cache_k, cache_v = kv_cache  # 分开取键和值
+213              k = jnp.concatenate([cache_k, k], axis=1)  # 历史键放在本轮键之前
+214              v = jnp.concatenate([cache_v, v], axis=1)  # 值保持相同次序
+216          q = einops.rearrange(q, &quot;B T (K G) H -&gt; B T K G H&quot;, K=self.configs[0].num_kv_heads)  # 把多个查询头分配给共享的键值头
+217          logits = jnp.einsum(&quot;BTKGH,BSKH-&gt;BKGTS&quot;, q, k, preferred_element_type=jnp.float32)  # 沿头内维度点乘，用单精度累计
+</code></pre></details><details><summary>从匹配分数得到读回内容 · L225–230</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py#L225-L230">models/gemma.py · 215abfb</a></p><pre><code class="lang-py"># 从匹配分数得到读回内容
+225          big_neg = -2.3819763e38  # See gemma/modules.py  # 给禁读位置准备极小分数
+226          masked_logits = jnp.where(attn_mask[:, :, None, :, :], logits, big_neg)  # 将掩码扩展到查询头分组
+228          probs = jax.nn.softmax(masked_logits, axis=-1).astype(dtype)  # 在键方向归一化为权重
+230          encoded = jnp.einsum(&quot;BKGTS,BSKH-&gt;BTKGH&quot;, probs, v)  # 按权重合并对应的值
+</code></pre></details><p>假设两个可读位置得分都是 0，第三个是禁读的高分位置。替换后指数约为 1、1、0，归一化得到 0.5、0.5、0。若对应值为 2、6、100，读回 4。<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py#L303-L330">Block 第 303–330 行</a>先做均方根归一化，308 行读注意力，311 行加回残差。318 行再次归一化，319–324 行按各自宽度走前馈层，330 行再加残差。两个分支只在注意力里交换内容。</p><details><summary>噪声时间怎样调节每一层 · L128–131</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py#L128-L131">models/gemma.py · 215abfb</a></p><pre><code class="lang-py"># 噪声时间怎样调节每一层
+128          modulation = nn.Dense(x.shape[-1] * 3, kernel_init=nn.initializers.zeros, dtype=dtype)(cond)  # 时间条件一次生成三倍通道，投影核从零开始
+129          scale, shift, gate = jnp.split(modulation[:, None, :], 3, axis=-1)  # 插入位置轴后分成缩放、平移、门控
+130          normed_inputs = normed_inputs * (1 + scale) + shift  # scale and shift in float32  # 缩放并平移已归一化的特征
+131          return normed_inputs.astype(dtype), gate  # 恢复精度，把门交给残差连接
+</code></pre></details><p>推算一维归一化值为 2，缩放增量 0.1、平移 −0.2，调制后为 2×1.1−0.2=2。门控制分支写回量，若残差原值 1，分支输出 2、门为 0.25，结果为 1.5。初始门接近零时，新分支对原表示的扰动也小。</p><details><summary>训练时从干净标签构造输入与速度靶 · L195–200</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L195-L200">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 训练时从干净标签构造输入与速度靶
+195          batch_shape = actions.shape[:-2]  # 去除时间轴与动作轴，只保留批形状
+196          noise = jax.random.normal(noise_rng, actions.shape)  # 按完整动作块抽独立高斯噪声
+197          time = jax.random.beta(time_rng, 1.5, 1, batch_shape) * 0.999 + 0.001  # 每条记录抽一个噪声时间
+198          time_expanded = time[..., None, None]  # 增加两根单例轴以便广播
+199          x_t = time_expanded * noise + (1 - time_expanded) * actions  # 同一个时间系数混合整块
+200          u_t = noise - actions  # 求噪声方向的导数
+</code></pre></details><details><summary>让速度误差保留每个控制时刻的结果 · L209–214</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L209-L214">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 让速度误差保留每个控制时刻的结果
+209          (prefix_out, suffix_out), _ = self.PaliGemma.llm(  # 主干和专家一起计算
+210              [prefix_tokens, suffix_tokens], mask=attn_mask, positions=positions, adarms_cond=[None, adarms_cond]  # 传入可见矩阵、位置及时间条件
+211          )  # 取回后缀特征
+212          v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])  # 只投影末尾动作位置
+214          return jnp.mean(jnp.square(v_t - u_t), axis=-1)  # 逐维平方后只平均动作维
+</code></pre></details><p>批量 1 时，第 198 行的 [1,1,1] 广播到 [1,15,32]。例如标签 0.6、噪声 −0.4、代码时间 0.8，混合值为 −0.2，速度靶为 −1。若预测 −0.8，这一维贡献 0.04，若其余维都准确，则该时刻均方误差为 0.04/32。第 214 行返回 [1,15]，训练器再汇总。训练知道终点，一次前向即可取样监督。</p><details><summary>训练分支如何把逐时刻误差变成权重更新 · L150–162</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/scripts/train.py#L150-L162">scripts/train.py · 215abfb</a></p><pre><code class="lang-py"># 训练分支如何把逐时刻误差变成权重更新
+150          chunked_loss = model.compute_loss(rng, observation, actions, train=True)  # 调用前面的动作损失
+151          return jnp.mean(chunked_loss)  # 批次与动作时间轴一起平均
+153      train_rng = jax.random.fold_in(rng, state.step)  # 将训练步数混入随机种子
+154      observation, actions = batch  # 拆出当前观测和示范
+157      diff_state = nnx.DiffState(0, config.trainable_filter)  # 限制求导参数范围
+158      loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions)  # 同时取得标量和梯度
+160      params = state.params.filter(config.trainable_filter)  # 选出相同的可训练参数
+161      updates, new_opt_state = state.tx.update(grads, state.opt_state, params)  # 推进优化器状态并产生更新量
+162      new_params = optax.apply_updates(params, updates)  # 把更新量施加到参数
+</code></pre></details><p>第 165 行把新参数写回模型，168 行把步数加一并保存优化器状态。启用指数移动平均时还要维护平滑参数。这里展示的是公开微调路径，原始大规模训练的数据配比与硬件调度无法由这个函数推出。</p><details><summary>推理开始时固定本次观测 · L234–237</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L234-L237">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 推理开始时固定本次观测
+234          prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)  # 把多视图和提示变成前缀
+235          prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)  # 只构造前缀内部可见性
+236          positions = jnp.cumsum(prefix_mask, axis=1) - 1  # 有效位置连续编号
+237          _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)  # 只运行前缀并取出各层键值
+</code></pre></details><details><summary>从缓存读取条件，更新整块动作 · L261–271</summary><p class="src"><a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py#L261-L271">models/pi0.py · 215abfb</a></p><pre><code class="lang-py"># 从缓存读取条件，更新整块动作
+261              (prefix_out, suffix_out), _ = self.PaliGemma.llm(  # 运行后缀前向
+262                  [None, suffix_tokens],  # 前缀不再输入
+263                  mask=full_attn_mask,  # 拼接后的可见矩阵
+264                  positions=positions,  # 后缀位置接在有效前缀之后
+265                  kv_cache=kv_cache,  # 读取本次观测的缓存
+266                  adarms_cond=[None, adarms_cond],  # 向专家传递条件
+267              )  # 结束本轮计算
+268              assert prefix_out is None  # 检查没有重算前缀输出
+269              v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])  # 取最后一段并映回 32 维
+271              return x_t + dt * v_t, time + dt  # 用负步长同步更新动作和时间
+</code></pre></details><p>令有效前缀长为 P，忽略填充时，后缀长 S=15。第 249 行为每个查询复制前缀掩码，第 252 行拼成 [1,S,P+S]。第 228 行设步长 −0.1，从时间 1 开始。以上例的理想速度 −1 演示，噪声 −0.4 第一步变 −0.3，十步回到 0.6。真实速度每步重算。第 276 行用半步阈值避开浮点残差。换一帧后必须重建前缀，缓存只在同一次采样内复用。</p><p>去批维并还原量纲后，<a href="https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/policies/droid_policy.py#L78-L81">DroidOutputs</a> 取前八列，[15,32] 变成 [15,8]。前七列对应手臂，最后一列给夹爪。</p>
+<div class="note-warn">若在 r 逐步减小的循环里又把速度写成 A−ω，更新方向会错。用一维例先检查噪声到目标的距离是否缩小，再检查张量形状。</div>
+</section>
+<section class="note"><h3 id="n-5">5 实验 · 换了房子，究竟是哪种数据帮了忙</h3>
+<div class="note-ask">新家测试成绩高，可能是因为多见过几个布局，也可能只是因为多练了几万次。作者怎样让这两种解释分开？</div>
+<div class="note-pre">真实住宅检验自然环境中的整体效果。模拟住宅是按家庭布置的实体房间，可以恢复物品初始位置，让多个实体机器人策略轮流测试。</div>
+<figure class="paper-fig" id="fig-6"><div class="imgs one"><a href="pi05/fig/6.jpg"><img loading="lazy" src="pi05/fig/6.jpg" alt="图 6 · 左侧是方便复置的测试房间，右侧是真实住宅。比较台面高度、背景和容器所在位置。两组都使用训练没有见过的场景。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 6</a> · 怎么看？左侧是方便复置的测试房间，右侧是真实住宅。比较台面高度、背景和容器所在位置。两组都使用训练没有见过的场景。</figcaption></figure>
+<h4>先把分数还原成动作</h4>
+<figure class="paper-fig" id="fig-7"><div class="imgs one"><a href="pi05/fig/7.jpg"><img loading="lazy" src="pi05/fig/7.jpg" alt="图 7 · 先读左侧指令，再看对应帧，最后读右边各住宅的平均进度。三间厨房和三间卧室中的柱高是按可获得分归一化后的结果。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 7</a> · 怎么看？先读左侧指令，再看对应帧，最后读右边各住宅的平均进度。三间厨房和三间卧室中的柱高是按可获得分归一化后的结果。</figcaption></figure>
+<p>附录 B 的水池任务有四件餐具，拿起和放入各 1 分，共 8 分。若三件入池，第四件拿起后掉落，得 7/8=87.5%。抽屉任务的四分分别对应拿起、开抽屉、放入、物件在内时关好。把衣服放到篮沿可获前两分，全部入篮才有第三分。铺床的五分包括铺被、两只枕头各归位，以及被子和枕头各自整齐。</p>
+<p>标准比较通常每策略四项、每项十次，共约 40 回合。策略交替上场以减轻环境变化。设备故障或时间限制等造成的取消会被剔除，实际样本数有变化。论文用双侧 t 检验报告组间差异。把这些分数直接合并成一次全屋清洁成功率会丢掉任务边界。</p>
+<h4>地点数量的受控试验</h4>
+<figure class="paper-fig" id="fig-8"><div class="imgs one"><a href="pi05/fig/8.jpg"><img loading="lazy" src="pi05/fig/8.jpg" alt="图 8 · 横轴依次用 3、12、22、53、82、104 个地点。黄色曲线约从 14% 升到 86%，中间在 82 处回落。绿色柱是见过测试住宅的对照，浅色柱再去掉预训练。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 8</a> · 怎么看？横轴依次用 3、12、22、53、82、104 个地点。黄色曲线约从 14% 升到 86%，中间在 82 处回落。绿色柱是见过测试住宅的对照，浅色柱再去掉预训练。</figcaption></figure>
+<p>为降低开销，作者先用不含移动操作的动作数据训练共同起点，再换不同地点的移动数据做 4 万步后训练，控制各组看到的独立样本数量。104 地点组接近直接见过测试房间的对照。去掉预训练后，即使覆盖 104 个地点也很差。可迁移的操作经验与环境覆盖在这一设置里相互依赖。</p>
+<figure class="paper-fig" id="fig-9"><div class="imgs one"><a href="pi05/fig/9.jpg"><img loading="lazy" src="pi05/fig/9.jpg" alt="图 9 · 两个面板分别看听从指令与完成放置。横轴仍是地点数。对照见过类别的新实例和陌生类别，后者还要求模型认识更多物品。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 9</a> · 怎么看？两个面板分别看听从指令与完成放置。横轴仍是地点数。对照见过类别的新实例和陌生类别，后者还要求模型认识更多物品。</figcaption></figure>
+<h4>逐项拿掉训练来源</h4>
+<figure class="paper-fig" id="fig-10"><div class="imgs one"><a href="pi05/fig/10.jpg"><img loading="lazy" src="pi05/fig/10.jpg" alt="图 10 · 图 10 纵轴是四项家务的平均进度，黄色为完整配方。拿掉多环境固定臂或跨机身经验后下降。单拿掉网络数据在这组综合任务里差距未达显著。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 10</a> · 怎么看？图 10 纵轴是四项家务的平均进度，黄色为完整配方。拿掉多环境固定臂或跨机身经验后下降。单拿掉网络数据在这组综合任务里差距未达显著。</figcaption></figure>
+<figure class="paper-fig" id="fig-11"><div class="imgs one"><a href="pi05/fig/11.jpg"><img loading="lazy" src="pi05/fig/11.jpg" alt="图 11 · 图 11 将测试切到指定物体。先比较同一组中的不同颜色，再比较熟悉与陌生类别。网络数据的影响此时更明显，尤其体现在没有见过的类别。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 11</a> · 怎么看？图 11 将测试切到指定物体。先比较同一组中的不同颜色，再比较熟悉与陌生类别。网络数据的影响此时更明显，尤其体现在没有见过的类别。</figcaption></figure>
+<p>这两组结果可以同时成立。只要求把餐具全部拿走时，先拿杯还是先拿碗都能得分。要求只拿量杯时，抓取再熟练也补不上名称理解的缺口。</p>
+<h4>把动作表示和高层推理分开</h4>
+<figure class="paper-fig" id="fig-12"><div class="imgs one"><a href="pi05/fig/12.jpg"><img loading="lazy" src="pi05/fig/12.jpg" alt="图 12 · 四组分别对应水池、抽屉、衣篮和铺床。完整模型与 π0、π0-FAST+Flow 在同一任务列中比较。只加强动作表示仍留下差距。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 12</a> · 怎么看？四组分别对应水池、抽屉、衣篮和铺床。完整模型与 π0、π0-FAST+Flow 在同一任务列中比较。只加强动作表示仍留下差距。</figcaption></figure>
+<p>π0-FAST+Flow 也使用离散和连续动作监督，却只接触带动作的数据，缺少 HL 和 WD。作者还延长 π0 训练到 30 万步。完整配方仍领先，说明光延长原训练或换动作损失不足以重现完整结果。由于监督变化不止一个，这组比较还无法单独估计文字规划贡献。</p>
+<figure class="paper-fig" id="fig-13"><div class="imgs one"><a href="pi05/fig/13.jpg"><img loading="lazy" src="pi05/fig/13.jpg" alt="图 13 · 图 13 黄色完整模型约 78%。保留训练时的高层数据、部署跳过显式推理的 implicit HL 约 71%，上方 p=0.144。再对照 no HL、no VI、no WD 和外接 GPT-4。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 13</a> · 怎么看？图 13 黄色完整模型约 78%。保留训练时的高层数据、部署跳过显式推理的 implicit HL 约 71%，上方 p=0.144。再对照 no HL、no VI、no WD 和外接 GPT-4。</figcaption></figure>
+<p>implicit HL 与 no HL 都不在部署时说出下一步，只有前者在训练时读过高层标注。两者差异支持中间标签本身有用。完整模型与 implicit HL 的差距证据较弱。VI 只占移动操作高层样本约 11%，去掉后却出现显著下降。样本比例小与提供独特决策信息可以同时成立。</p>
+<div class="note-warn">图 8 的 4 万步是专门控制地点数的实验。拿它当完整配方的 8 万步后训练，会把两组对照混起来。</div>
+</section>
+<section class="note"><h3 id="n-6">6 讨论与附录 · 当夹爪抓错，怎样定位原因</h3>
+<div class="note-ask">一条“收好剪刀”的指令最后没有成功，怎样区分听错、抓错和放错？</div>
+<div class="note-pre">语言跟随率只检查选中的对象。任务成功还要求把对象放到指定位置。以相同试验为分母，后者必须通过前一个条件。</div>
+<figure class="paper-fig" id="fig-14"><div class="imgs one"><a href="pi05/fig/14.jpg"><img loading="lazy" src="pi05/fig/14.jpg" alt="图 14 · 附录图 14 给出初始摆放。每次有五件候选，目标还刻意放得较远。均匀猜中概率为 1/5，单靠就近抓取更容易出错。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 14</a> · 怎么看？附录图 14 给出初始摆放。每次有五件候选，目标还刻意放得较远。均匀猜中概率为 1/5，单靠就近抓取更容易出错。</figcaption></figure>
+<figure class="paper-fig" id="fig-15"><div class="imgs one"><a href="pi05/fig/15.jpg"><img loading="lazy" src="pi05/fig/15.jpg" alt="图 15 · 图 15 对照两种指标。教学推算中，十次选对八次、正确放好六次，跟随率 80%，成功率 60%，选对后的完成率为 6/8=75%。这最后一个分母只含选对的回合。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 15</a> · 怎么看？图 15 对照两种指标。教学推算中，十次选对八次、正确放好六次，跟随率 80%，成功率 60%，选对后的完成率为 6/8=75%。这最后一个分母只含选对的回合。</figcaption></figure>
+<figure class="paper-fig" id="fig-16"><div class="imgs one"><a href="pi05/fig/16.jpg"><img loading="lazy" src="pi05/fig/16.jpg" alt="图 16 · 图 16 把训练配方消融按任务拆开。先找到同一颜色再横向移动，观察去掉同一来源在放餐具和铺床上是否损失相同。ME 或 CE 缺失对收进抽屉、放入水池的影响尤其明显。去掉 WD 时，抽屉任务对场景物体知识的需求也更容易暴露。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 16</a> · 怎么看？图 16 把训练配方消融按任务拆开。先找到同一颜色再横向移动，观察去掉同一来源在放餐具和铺床上是否损失相同。ME 或 CE 缺失对收进抽屉、放入水池的影响尤其明显。去掉 WD 时，抽屉任务对场景物体知识的需求也更容易暴露。</figcaption></figure>
+<figure class="paper-fig" id="fig-17"><div class="imgs one"><a href="pi05/fig/17.jpg"><img loading="lazy" src="pi05/fig/17.jpg" alt="图 17 · 图 17 对四项家务分别换高层推理方式。铺床一列的各方法都面临布料操作困难，高层选对步骤仍要靠低层拉平和摆正。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 17</a> · 怎么看？图 17 对四项家务分别换高层推理方式。铺床一列的各方法都面临布料操作困难，高层选对步骤仍要靠低层拉平和摆正。</figcaption></figure>
+<figure class="paper-fig" id="fig-18"><div class="imgs one"><a href="pi05/fig/18.jpg"><img loading="lazy" src="pi05/fig/18.jpg" alt="图 18 · 图 18 横向是被读取位置，纵向是发起读取的位置。深色前缀可互读，离散动作呈因果三角形，末端连续块内部全通。连续块对离散答案的区域留白。"></a></div><figcaption><a href="https://arxiv.org/pdf/2504.16054v1">原文图 18</a> · 怎么看？图 18 横向是被读取位置，纵向是发起读取的位置。深色前缀可互读，离散动作呈因果三角形，末端连续块内部全通。连续块对离散答案的区域留白。</figcaption></figure>
+<p>附录 E 解释了这里的风险。假如流分支能读到完整 FAST 标签，模型可以解码同一段轨迹来降低损失。实际执行时没有这份真值，训练捷径就会消失。屏蔽两种动作表示之间的读取，保留它们共同可见的场景和指令，才能让专家真正练习从带噪动作恢复轨迹。</p>
+<p>动作专家宽度 1024，前馈层宽度 4096，约 3 亿参数。时间经正弦编码和非线性网络后调制每层的均方根归一化。对向量 h，先取各分量平方的均值，加小正数后开根，再逐项相除。这样特征整体放大时尺度大致抵消，时间条件仍能调节各层修正幅度。训练更常抽到靠近噪声端的样本。</p>
+<div class="note-warn">附录 A 记录贡献，B–D 负责评分、选物协议和分项结果，E 才解释模型内部。图 18 约束的是前向信息流，是否截断反向梯度还要看具体训练版本。</div>
+</section>
+<section class="note"><h3 id="n-impact">后来怎么样了</h3>
+<div class="note-ask">如果收拾一间厨房要来回走动，机器人离开水池以后怎样知道自己已经放过哪些东西？</div>
+<p><a href="pi1.html#n-3">π1</a> 把最近几次观察、文字记录和不同频率的决策合在一起。回看本篇图 13，可以追问另一个有用的消融问题，即保持训练经验不变，单独关掉执行时的推理会损失多少。</p>
+<div class="note-warn">π1 的长任务评测换了任务分布和计分规则。要比较两代，应读同一套测试中的重测结果。</div>
+</section></div><h2 id="authors">作者</h2><div class="author-cards"><div class="author-card"><b><a href="https://www.pi.website/">Physical Intelligence</a></b><div class="aff">通用机器人研究</div>首页作者共同署名于 Physical Intelligence。附录 A 记录多环境数据采集、模型与机器人系统的协作分工。</div></div><h2 id="impact">影响力</h2><p class="src">本篇引用数于 2026-12-29 由 Semantic Scholar 增量补录。页首日期沿用全站快照日期。</p><p>CoRL 2025 · <a href="https://proceedings.mlr.press/v305/black25a.html">会议论文集</a>收录了这项工作。公开的 DROID 配置展示了如何把连续动作头接入不同平台。</p><h2 id="more">延伸阅读</h2><a href="pi0.html">π0 精读</a> · <a href="pi1.html">π1 精读</a> · <a href="pi-family.html">π 家族联合精读</a> · <a href="../index.html">返回书架</a><p class="license-note">中文研究笔记。图 1–18 取自<a href="https://arxiv.org/pdf/2504.16054v1">原论文 PDF</a>，图版未单列许可，权利归原作者。点击图片查看大图。openpi 源码节选依 Apache-2.0，行号及中文注释为本站添加。</p></main>
+</div>
+<footer class="site-footer">Research Atlas · 论文精读</footer>
+</body>
+</html>

@@ -723,7 +723,7 @@ window.ATLAS_REGISTRY = {
       "status": "papers-only",
       "page": "index.html",
       "summary": "沿着动作表示、分层推理、异构数据、经验学习、记忆与实时执行，联合理解 π0、FAST、π0.5、π*0.6、π0.7、π1 及关键配套论文。",
-      "reading_order": ["pi-family"],
+      "reading_order": ["pi0", "pi05", "pi1", "pi-family"],
       "lanes": [],
       "milestones": [],
       "compare_fields": []
@@ -6244,6 +6244,152 @@ window.ATLAS_REGISTRY = {
       "reading": "papers/worldaa.html",
       "tldr": "WorldAA 用 T1–T4 任务与 C1–C8 能力组织 20 个模型、24 个基准，WorldAAKit 以协议匹配、隔离执行和可追踪证据连接异构模型。三种 Index 揭示专长与覆盖的权衡；本页推导指标、长程保持率与 Spearman 相关，并沿固定 commit 精读真实执行链。",
       "tags": ["世界模型评测", "WorldAAKit", "协议匹配", "WorldAA Index", "机器人", "源码精读"]
+    },
+    {
+      "id": "pi0",
+      "track": "physical-intelligence",
+      "kind": "paper",
+      "lane": "",
+      "title": "π0",
+      "full_title": "π0: A Vision-Language-Action Flow Model for General Robot Control",
+      "authors": [
+        "Kevin Black",
+        "Noah Brown",
+        "Danny Driess",
+        "Adnan Esmail",
+        "Michael Equi",
+        "Chelsea Finn",
+        "Niccolo Fusai",
+        "Lachy Groom",
+        "Karol Hausman",
+        "Brian Ichter",
+        "Szymon Jakubczak",
+        "Tim Jones",
+        "Liyiming Ke",
+        "Sergey Levine",
+        "Adrian Li-Bell",
+        "Mohith Mothukuri",
+        "Suraj Nair",
+        "Karl Pertsch",
+        "Lucy Xiaoyang Shi",
+        "James Tanner",
+        "Quan Vuong",
+        "Anna Walling",
+        "Haohuan Wang",
+        "Ury Zhilinsky"
+      ],
+      "org": "Physical Intelligence",
+      "date": "2024-10",
+      "venue": "RSS 2025",
+      "links": [
+        {
+          "label": "原文",
+          "url": "https://arxiv.org/abs/2410.24164"
+        }
+      ],
+      "page": "papers/pi0.html",
+      "reading": "papers/pi0.html",
+      "tldr": "面对同一件衣服，左右两种抓法取平均可能刚好抓空。π0 用视觉语言模型理解指令，再用流匹配一次生成一段连贯的关节动作。",
+      "tags": [
+        "pi0",
+        "Pi0",
+        "VLA",
+        "机器人"
+      ],
+      "arxiv": "2410.24164"
+    },
+    {
+      "id": "pi05",
+      "track": "physical-intelligence",
+      "kind": "paper",
+      "lane": "",
+      "title": "π0.5",
+      "full_title": "π0.5: a Vision-Language-Action Model with Open-World Generalization",
+      "authors": [
+        "Kevin Black",
+        "Noah Brown",
+        "James Darpinian",
+        "Karan Dhabalia",
+        "Danny Driess",
+        "Adnan Esmail",
+        "Michael Equi",
+        "Chelsea Finn",
+        "Niccolo Fusai",
+        "Manuel Y. Galliker",
+        "Dibya Ghosh",
+        "Lachy Groom",
+        "Karol Hausman",
+        "Brian Ichter",
+        "Szymon Jakubczak",
+        "Tim Jones",
+        "Liyiming Ke",
+        "Devin LeBlanc",
+        "Sergey Levine",
+        "Adrian Li-Bell",
+        "Mohith Mothukuri",
+        "Suraj Nair",
+        "Karl Pertsch",
+        "Allen Z. Ren",
+        "Lucy Xiaoyang Shi",
+        "Laura Smith",
+        "Jost Tobias Springenberg",
+        "Kyle Stachowicz",
+        "James Tanner",
+        "Quan Vuong",
+        "Homer Walke",
+        "Anna Walling",
+        "Haohuan Wang",
+        "Lili Yu",
+        "Ury Zhilinsky"
+      ],
+      "org": "Physical Intelligence",
+      "date": "2025-04",
+      "venue": "CoRL 2025",
+      "links": [
+        {
+          "label": "原文",
+          "url": "https://arxiv.org/abs/2504.16054"
+        }
+      ],
+      "page": "papers/pi05.html",
+      "reading": "papers/pi05.html",
+      "tldr": "第一次走进陌生厨房，机器人如何决定先收哪件东西？π0.5 把子任务预测与连续控制交给共享模型，再用地点数量和数据消融检验泛化从何而来。",
+      "tags": [
+        "pi05",
+        "Pi0.5",
+        "VLA",
+        "机器人"
+      ],
+      "arxiv": "2504.16054"
+    },
+    {
+      "id": "pi1",
+      "track": "physical-intelligence",
+      "kind": "paper",
+      "lane": "",
+      "title": "π1",
+      "full_title": "π1: Action-native pre-training for long-horizon reasoning and dexterous control",
+      "authors": [
+        "Physical Intelligence"
+      ],
+      "org": "Physical Intelligence",
+      "date": "2026-12",
+      "venue": "Physical Intelligence 技术报告",
+      "links": [
+        {
+          "label": "原文",
+          "url": "https://www.pi.website/download/pi1.pdf"
+        }
+      ],
+      "page": "papers/pi1.html",
+      "reading": "papers/pi1.html",
+      "tldr": "π1 从纯语言模型起步，让视觉从一开始就学习动作。沿一次长任务看计划、短期记忆和控制如何配合，再拆开 413 秒任务时长和每小时 30.6 次成功各自衡量什么。",
+      "tags": [
+        "pi1",
+        "P1",
+        "VLA",
+        "机器人"
+      ]
     },
     {
       "id": "pi-family",
