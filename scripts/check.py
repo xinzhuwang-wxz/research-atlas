@@ -176,6 +176,7 @@ class PageScan(HTMLParser):
 
 
 WIDGET_FILES = {
+    "openvla-sample": "openvla-sample.js",
     "mask-2d": "mask2d.js",
     "mask-3d": "mask3d.js",
     "attn-mask": "attnmask.js",
