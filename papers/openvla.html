@@ -16,7 +16,7 @@
 <script defer src="../assets/js/atlas.js"></script>
 <script defer src="../assets/js/papers.js"></script>
 
-<style>.ovcode{overflow:auto;white-space:pre;max-width:100%;font-size:.84em}.ovcode span:before{content:attr(data-ln);display:inline-block;width:4ch;margin-right:1em;opacity:.6;text-align:right;user-select:none}.ovsrc{overflow-wrap:anywhere;font-size:.85em}#notes-body h4{scroll-margin-top:85px;font-size:1.12em}</style></head>
+<style>.ovcode{overflow:auto;white-space:pre;max-width:100%;font-size:.84em}.ovcode span:before{content:attr(data-ln);display:inline-block;width:4ch;margin-right:1em;opacity:.6;text-align:right;user-select:none}.ovsrc{overflow-wrap:anywhere;font-size:.85em}#notes-body h4{scroll-margin-top:85px;font-size:1.12em}.ov-extra{margin:1em 0;padding:.7em 1em;border:1px solid var(--border);border-radius:10px}.ov-extra summary{cursor:pointer;color:var(--text-2);font-size:.92em}.ov-extra[open] summary{margin-bottom:1em}.ov-data th,.ov-data td{white-space:nowrap;font-variant-numeric:tabular-nums}.ov-data td:first-child{position:sticky;left:0;background:var(--surface)}.ov-data caption{text-align:left;padding:.8em;font-weight:600}.ov-data td:not(:first-child){text-align:right}</style></head>
 
 <body data-root="../" data-page-kind="reading" data-track="robotics-systems" data-node="openvla">
 <header id="site-header"></header>
@@ -58,27 +58,38 @@
 </div>
 
 <h2 id="notes">逐节精读</h2>
-<p class="notes-intro">这部分按论文的章节顺序，用本站自己的话把整篇论文从头讲一遍。读懂某个概念需要的背景知识，会在第一次用到它之前单独讲清楚（青色框）。每个结论都尽量说出“因为什么、所以什么”。标“推算”的数字是本站根据论文数据算出来的，不是论文原话。每节末尾有英文原文的链接。</p>
+<p class="notes-intro">从一条抓取指令开始，跟着机械臂走到真实厨房和仿真环境。文中的“推算”给出了计算过程，展开源码可逐行核查实现。</p>
 <div id="notes-body">
 
 <section class="note"><h3 id="n-0">0 导读｜夹爪已经对准茄子，为什么还要再看一眼？</h3><div class="note-ask">桌上有茄子和红瓶。听到“把茄子放进锅里”，模型即使能准确说出茄子在哪儿，又怎样知道此刻该平移、下降，还是合拢夹爪？</div><div class="note-pre">把人遥操作机械臂的录像逐帧暂停。每个时刻都能配上当时发出的控制命令。整段记录叫一条示范轨迹，学着从观察和指令选择命令的函数叫策略。</div>
 <p>把镜头停在夹爪正要碰到茄子的那一帧。向下多走一点可能推开茄子，提前合拢又会抓空。OpenVLA 把这个连续控制问题交给一个学过看图问答的模型。它每次写出七个符号，前三个管平移，接着三个管旋转，最后一个管夹爪。控制器接收这一步，下一张图再告诉模型茄子有没有滑动。</p>
 <figure class="paper-fig" id="fig1"><div class="imgs one"><a href="openvla/fig/openvla_teaser.png"><img src="openvla/fig/openvla_teaser.png" alt="从左侧的 97 万条示范沿箭头读到右边。中间的循环表示用机器人数据更新模"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S0.F1">原文图 1</a>。怎么看？</b>从左侧的 97 万条示范沿箭头读到右边。中间的循环表示用机器人数据更新模型，右边的回路表示执行后重新观察。下方照片展示不同平台，右下图例列出公开材料。</figcaption></figure>
-<p>读完可以做三件事。沿<a href="#fig2">图 2</a>画出一张图怎样进入语言模型，亲手把 <a href="#bins">0.010 的位移编码再还原</a>，再用<a href="#direct">两个真机平台的得分</a>复算摘要的 16.5 个百分点。最后试着解释，为什么把权重压到 8 位反而可能比 4 位更容易抓空。</p>
-<div class="note-warn">七个符号合成同一时刻的一条命令。若把它们当成未来七步，就会把推理速度高估七倍。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S0.F1">回到原文 ↗</a></p></section>
+<p>这条回路里最难学的是，画面中哪些变化应该改变动作。红瓶换了颜色，抓茄子的动作应当照旧。茄子转了个方向，手腕就得跟着转。如果画面完全没变，指令却改成“把红瓶放进锅里”，连手伸出去的方向都可能要改。</p>
+<p>作者从一个会看图回答问题的模型出发，用约 97 万条真实机器人示范教它回答一个新问题：“为了完成这句话，现在该怎样动？”得到的 OpenVLA 以约 70 亿参数的 Llama 2 为语言骨干。训练完直接在两种机器人上测试，合并 29 项任务的试验，它比约 550 亿参数的 RT‑2‑X 高 16.5 个百分点。大部分差距来自其中一台机器人。</p>
+<p>换到新工作台，研究者还能拿自己的示范继续训练。七项任务里，OpenVLA 的优势集中在需要根据指令选择物体的场景。只要求把碗里的玉米倒进锅时，专门为这件事训练的策略反倒做得更稳。要解释这种差别，得先拆开“理解任务”和“把动作做好”各自需要什么经验。</p>
+<div class="note-warn">七个符号合成同一时刻的一条命令。若把它们当成未来七步，就会把推理速度高估七倍。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S0.F1">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-1">1 引言｜机器人的示范能教会它认多少种东西？</h3><div class="note-ask">把训练时的茄子换个位置，机械臂还能抓住。旁边再放一个红瓶，策略为什么可能抓错？</div><div class="note-pre">固定场景里，如果示范者每次都抓离手最近的物体，模仿者照着距离选就能得高分。只有保持画面相同、交换指令里的目标，才能检验语言是否真正改变动作。这叫语言落地。</div>
+<p>假设一台机械臂已经能把茄子放进锅。把茄子平移几厘米，目标还是同一个，过去见过的抓取姿势也还能用。换上一卷白胶带，它要先从语言里找出要拿的东西，再根据空心圆环的形状重新选择夹取位置。即使两个任务的末尾都是合上夹爪，前面需要的知识已经不同。</p>
+<p>理想的通用策略能把在一台机器、一个场景学到的经验用到另一处。难点在于，一台机器的摄像机可能俯拍，另一台却从侧面拍；同样的画面偏差，换个机械臂也可能需要不同的位移。多收几遍同一个厨房的示范，很难覆盖这些变化。</p>
 <p>重新采集一条示范要有人布置桌面、操纵机械臂、恢复现场。互联网图片已经提供了大量关于外观和名称的经验。作者希望把昂贵的示范用在另一个问题上，即看清目标之后，动作怎样随目标的位置和朝向改变。</p>
-<p>RT‑2 已经展示了可行性，但只有远程查询接口的研究者很难试验“删掉每段开头的静止动作会怎样”。OpenVLA 因而同时交付权重、数据配方、训练与适配代码。附录 C 恰好展示了只有查询权限时能怎样补救，以及这种补救留下了什么差距。</p>
-<div class="note-warn">开放范围从已有视觉和语言权重开始。原文脚注 1 说明，上游组件的完整预训练数据与训练代码仍有缺口。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S1">回到原文 ↗</a></p></section>
+<p>前作 RT‑2 把机械臂指令写成视觉语言模型能接着生成的符号，证明互联网知识可以参与低层动作选择。它的跨机器人版本 RT‑2‑X 在多种机器人数据上训练。研究者能远程向它询问下一步，却很难改动教它行动的过程。</p>
+<p>举个后来真让作者遇到的问题。每段示范的第一条记录都让手保持静止，模型可能学会一看到起始画面就等待。等过一轮，画面没变，又等一轮。能接触数据和训练流程的人可以删除这条记录重新教；只能调用模型的人只能在给出的候选动作里另选一个。两条路会影响最终成绩。</p>
+<p>因此开放模型还要回答一个工程问题。一个实验室拿到权重，怎样用几十条新示范适配自己的机械臂，又怎样让模型在下一次控制更新前给出答案？作者把这两个问题分别落实为微调时要更新多少参数、部署时要搬运多少权重。</p>
+<div class="note-warn">开放范围从已有视觉和语言权重开始。原文脚注 1 说明，上游组件的完整预训练数据与训练代码仍有缺口。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S1">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-2">2 相关工作｜让模型说出计划，还是直接写动作？</h3><div class="note-ask">计划里写着“拿起茄子”，但夹爪离目标还差一小段。已有系统把这段距离交给谁处理？</div><div class="note-pre">语言模型每次从一个编号表里选下一个符号，称为词元。把图像切成小块，每块也变成一个向量，就能让文字位置读取这些向量。能这样看图作答的模型叫视觉语言模型（VLM）。</div>
+<p>还是那句“把茄子放进锅里”。把图片和问题送给普通 VLM，它可能答“先抓住茄子，再移到锅上方”。这已经解决了先后顺序，却没有告诉电机下一瞬间该往哪边转。研究者可以在几个不同的位置把回答交给控制系统。</p>
 <p>模块化系统可以让 VLM 选“抓取”技能，具体移动由已有控制器负责。这样容易复用成熟技能，但技能库里没有的动作很难靠改计划补上。Octo 则把预训练组件与新初始化的策略组件一起训练，方便更换输入或输出接口。</p>
+<p>另一条路是先提取图像特征，把物体位置、指令等线索交给专门的动作网络。这样的网络可以一次给出一段平滑轨迹，但从图像与语言线索到动作的联系仍要靠机器人示范建立。Octo 能在不同任务间共享经验，也允许换掉输入和动作接口。作者想知道，如果连“根据图像回答问题”的那部分能力也保留下来，机器人示范能否更多地用来学动作本身？</p>
 <p>OpenVLA 继承 RT‑2 的做法，让原有词表直接承担动作输出，形成视觉、语言到动作的模型（VLA）。好处是图像和指令在预训练阶段已经彼此对齐，仍能沿用训练语言模型的工具。代价是相距一毫米与一米的两个错误，在分类目标里都可能只算一次猜错。</p>
-<div class="note-warn">与 Octo 比较时，训练数据、预训练历史和模型大小都在变。想单独判断视觉分支的收益，要到附录 D 看更窄的对照。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S2">回到原文 ↗</a></p></section>
+<div class="note-warn">与 Octo 比较时，训练数据、预训练历史和模型大小都在变。想单独判断视觉分支的收益，要到附录 D 看更窄的对照。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S2">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-3">3 OpenVLA 模型｜一张图如何生成七个编号</h3><div class="note-ask">如果语言模型原来只能接收文字向量、输出词表编号，那么图像从哪里接进去，连续位移又怎样从编号里取回来？</div><div class="note-pre">把输入排成一张表。每行代表一个位置，每列代表一个特征。横向拼接保留位置数，纵向拼接增加位置数。下文形状依次写批量、位置数、特征宽度，像素则按批量、通道、高、宽排列。</div>
+<p>先看训练时人和机器各提供什么。示范者已经拿起过茄子，录像里留下了每一帧画面和相应的控制记录。任选一帧，把当时的图像和整段任务指令给模型，把记录里的七个数作为标准答案。相邻两帧的指令相同，答案却可能从“继续下降”变成“合拢夹爪”。这迫使模型从图里找出任务进展到了哪一步。</p>
+<p>Prismatic 是作者选用的看图问答模型。它有三部分：两套视觉网络把照片变成按位置排列的特征，一个投影器把这些特征转换成语言模型能接收的向量，Llama 2 再结合问题逐个生成回答。把标准答案从文字换成动作符号，就可以沿用原来的学习过程。</p>
 <figure class="paper-fig" id="fig2"><div class="imgs one"><a href="openvla/fig/openvla_model.png"><img src="openvla/fig/openvla_model.png" alt="左下黄色 DINOv2 与蓝色 SigLIP 处理同一帧。灰色投影器把两"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S3.F2">原文图 2</a>。怎么看？</b>左下黄色 DINOv2 与蓝色 SigLIP 处理同一帧。灰色投影器把两路特征送到语言模型，绿色路径送入问题。右上紫色编号经解码器还原成一条动作。依次对照<a href="#vision">双分支与投影</a>、<a href="#fusion">序列拼接</a>、<a href="#decode">生成与还原</a>。</figcaption></figure>
 <p>以下核对 <a href="https://github.com/openvla/openvla/tree/c8f03f48af692657d3060c19588038c7220e9af9">openvla/openvla · main · c8f03f48af69</a>（MIT，2026-12-28）和 <a href="https://huggingface.co/openvla/openvla-7b/blob/47a0ec7fc4ec123775a391911046cf33cf9ed83f/config.json">openvla-7b 发布配置</a>。先跟 Hugging Face 推理路径，再回到原生训练器。源码按固定版本静态核读，未下载模型权重或运行 GPU 和真机。</p>
-<h4 id="vision">3.1 图 2 左侧｜同一个位置，保留两种线索</h4>
+<h4 id="vision">3.1 让模型同时看清物体和夹爪的位置</h4>
 <p>Prismatic 已经用约一百万条图文和纯文本样本适配过视觉与语言组件。SigLIP 的图文训练有助于关联“茄子”这个词，DINOv2 的图像特征能补充形状和局部位置。若只保留整图摘要，知道画面里有茄子依然很难判断夹爪应该向哪边移。</p>
+<details class="ov-extra"><summary>源码 · 两套图像预处理</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/processing_prismatic.py#L134-L143">processing_prismatic.py · L134–143</a></div><pre class="ovcode"><code><span data-ln="134">        imgs_t = []</span>
 <span data-ln="135">        for idx in range(len(self.input_sizes)):</span>
 <span data-ln="136">            img_idx = TVF.resize(img, **self.tvf_resize_params[idx])</span>
@@ -89,7 +100,10 @@
 <span data-ln="141"></span>
 <span data-ln="142">        # [Contract] `imgs_t` is a list of Tensors of shape [3, input_size, input_size]; stack along dim = 0</span>
 <span data-ln="143">        img_t = torch.vstack(imgs_t)</span></code></pre>
-<p>处理器按两个视觉网络各自的参数缩放、裁剪、转张量并标准化。发布配置采用 resize-naive，两路都是 224 像素。垂直堆叠在通道轴上产生 6×224×224，加批量后是 [1,6,224,224]。六个通道来自同一摄像头。</p>
+</details>
+<p>设想把图像分成 16 行、16 列的小格。茄子尖和夹爪可能落在相邻格子里。对其中一个格子，我们既想保留“这是茄子的一部分”的语义，也想知道边缘朝向。两套视觉网络各自先通读整张图，再各交出一张有 256 行的特征表。同一行对应相同的画面位置，因而可以直接并排放在一起。</p>
+<p>同一张 RGB 彩照的三个通道分别记录红、绿、蓝。处理器按两个视觉网络各自的参数缩放、裁剪、转张量并标准化。发布配置采用 resize-naive，两路都是 224 像素。垂直堆叠在通道轴上产生 6×224×224，加批量后是 [1,6,224,224]。六个通道来自同一摄像头。</p>
+<details class="ov-extra"><summary>源码 · 视觉网络怎样取出并合并特征</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L236-L250">modeling_prismatic.py · L236–250</a></div><pre class="ovcode"><code><span data-ln="236">        self.vision_backbone = PrismaticVisionBackbone(</span>
 <span data-ln="237">            config.use_fused_vision_backbone, config.image_sizes, config.timm_model_ids, config.timm_override_act_layers</span>
 <span data-ln="238">        )</span>
@@ -118,7 +132,10 @@
 <span data-ln="122"></span>
 <span data-ln="123">        return torch.cat([patches, patches_fused], dim=2)</span></code></pre>
 <p>构造器先按配置创建两个视觉网络，再把它们的总宽度和语言隐藏宽度交给投影器，最后实例化因果语言模型。两个 forward 都改为取倒数第二层的图块输出。120 行沿通道拆开两份 RGB，123 行沿特征轴拼回。</p>
-<p>推算：每边 224÷14＝16 块，所以两路分别得到 [1,256,1024] 和 [1,256,1152]。第 37 行只和另一支第 37 行并排，结果是 [1,256,2176]。如果沿位置轴排两遍，模型还得自己寻找配对关系，而且序列更长。</p>
+</details>
+
+<p>推算：两个网络各取倒数第二层的输出，每边 224÷14＝16 块，所以两路分别得到 [1,256,1024] 和 [1,256,1152]。第 37 行只和另一支第 37 行并排，结果是 [1,256,2176]。如果沿位置轴排两遍，模型还得自己寻找配对关系，而且序列更长。</p>
+<details class="ov-extra"><summary>源码 · 三层投影的实现</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L139-L144">modeling_prismatic.py · L139–144</a></div><pre class="ovcode"><code><span data-ln="139">            initial_projection_dim = 4 * vision_dim</span>
 <span data-ln="140">            self.fc1 = nn.Linear(self.vision_dim, initial_projection_dim, bias=True)</span>
 <span data-ln="141">            self.fc2 = nn.Linear(initial_projection_dim, self.llm_dim, bias=True)</span>
@@ -130,8 +147,12 @@
 <span data-ln="154">            projected_features = self.fc2(projected_features)</span>
 <span data-ln="155">            projected_features = self.act_fn2(projected_features)</span>
 <span data-ln="156">            projected_features = self.fc3(projected_features)</span></code></pre>
-<p>论文 §3.1 笼统写两层 MLP。代码里单分支用两个线性层，发布版打开融合开关，实际走三个线性层。推算每个位置先从 2176 扩至 8704，经 GELU 非线性变换后压到 4096，再经 GELU 和一次 4096 到 4096 的映射。图中投影器只改列数，256 个位置完整保留。</p>
-<h4 id="fusion">图 2 中部｜文字在哪里读到图像</h4>
+</details>
+<p>现在每行有 2176 个数，语言模型读一个词却要接收 4096 个数。投影器相当于一套给每一行反复使用的转换规则。它由几层可学习的加权求和组成，中间穿插非线性函数，让一种特征的作用能随其他特征的取值改变。这样的网络称为多层感知机（MLP），这里的非线性函数叫 GELU。</p>
+<p>这一步容易数错层数。作者在描述基础架构时写了两层 MLP。公开代码里单视觉分支确实有两层。发布的双视觉模型实际经过三个线性层。推算每个位置先从 2176 扩至 8704，经 GELU 非线性变换后压到 4096，再经 GELU 和一次 4096 到 4096 的映射。图中投影器只改列数，256 个位置完整保留。</p>
+<h4 id="fusion">“茄子”这个词怎样找到照片里的茄子</h4>
+<p>把图像信息和文字放在同一串位置上只是第一步。读到“茄子”时，模型还要能从前面的图块里选出相关内容。可以把注意力理解成一次检索。当前位置提出要找的特征，叫查询。每个可见位置提供一份供匹配的描述，叫键，另有一份可以取走的信息，叫值。匹配越强，这一行的值在合并时通常占得越多。接下来的层便能把目标外观和夹爪位置放在一起判断。</p>
+<details class="ov-extra"><summary>源码 · 插入图像与可见位置</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L366-L369">modeling_prismatic.py · L366–369</a></div><pre class="ovcode"><code><span data-ln="366">            patch_features = self.vision_backbone(pixel_values)</span>
 <span data-ln="367"></span>
 <span data-ln="368">            # Projection Logic =&gt;&gt; Update Attention Mask</span>
@@ -148,8 +169,10 @@
 <span data-ln="389">                    [attention_mask[:, :1], projected_patch_attention_mask, attention_mask[:, 1:]], dim=1</span>
 <span data-ln="390">                )</span>
 <span data-ln="391"></span></code></pre>
+</details>
 <p>先查文字编号得到词向量，再把图块插到开头标记 BOS 之后。注意力掩码也插入同样多的有效位置，保证模型能读图。推算若包含 BOS 和末尾空白的提示共 20 个词元，首轮输入就是 [1,276,4096]。最后一个位置能看见前面的 256 块图及整句指令。</p>
-<p>这里的因果限制指每个位置只能使用自己和前面的位置。图像已在视觉网络中交换过空间信息，进入语言网络后与文字共用自注意力，没有单独的跨模态注意力层。下面按发布配置所列 Transformers 4.40.1 展开一层。</p>
+<p>这里的因果限制指每个位置只能使用自己和前面的位置。图像已在视觉网络中交换过空间信息，进入语言网络后与文字共用自注意力，没有单独的跨模态注意力层。这些信息会在语言模型的每一层反复交换。</p>
+<details class="ov-extra"><summary>源码 · 语言模型的一层计算</summary>
 <div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L738-L757">modeling_llama.py · L738–757</a></div><pre class="ovcode"><code><span data-ln="738">        hidden_states = self.input_layernorm(hidden_states)</span>
 <span data-ln="739"></span>
 <span data-ln="740">        # Self Attention</span>
@@ -170,9 +193,13 @@
 <span data-ln="755">        hidden_states = self.post_attention_layernorm(hidden_states)</span>
 <span data-ln="756">        hidden_states = self.mlp(hidden_states)</span>
 <span data-ln="757">        hidden_states = residual + hidden_states</span></code></pre>
-<p>每个位置是一行。先把各行按均方根归一化。注意力用当前行的查询同可见各行的键比较，按相关性加权读取值。751 行把结果加回原输入，保留原有信息。754 行保存这份新结果，再归一化，逐位置经过门控前馈网络，最后第二次相加。两次相加都保持 4096 列，下一层才能接着读。</p>
-<h4 id="bins">3.2 图 2 右侧｜把 0.010 变成 31826</h4>
+</details>
+<p>每个位置是一行。先把各行按均方根归一化。注意力用当前行的查询同可见各行的键比较，按相关性加权读取值。模型把结果加回原输入，保留原有信息。接着，每个位置单独处理刚读到的信息。模型把更新后的向量归一化，送入前馈网络。网络用一条分支决定另一条分支的哪些特征可以通过，这就是门控。处理完再加回更新前的向量。两次相加都保持 4096 列，下一层才能接着读。</p>
+<h4 id="bins">3.2 怎样用一个词元表示一段位移</h4>
+<p>模型现在能给每个候选词打分，但示范里的位移可以是任意小数。直接写“0.010”需要把符号、小数点、数字依次读完，位数变化还会改变后面各维的位置。OpenVLA 约定每一维只用一个词元。可以把这件事想成在尺上刻出有限个格子，示范时只记格号，执行时再取格子中点。</p>
+<p>以 BridgeData V2 为例。这是一批用 WidowX 机械臂完成桌面、水槽等操作的示范，在发布配置里对应 bridge_orig。现在假设第一维平移命令是 0.010，沿用数据集的坐标和单位。这是为演算选的值。先要确定尺子两端画在哪里。</p>
 <p>极少数大位移会拉宽等分区间，使常见的小动作挤进同一档。作者按数据集和维度分别取第 1、第 99 百分位作下限 L 和上限 H。以发布配置 bridge_orig 第一维为例，两端约为 −0.02872725 与 0.02830968，实际最小、最大值却约为 −0.401 和 0.417。</p>
+<details class="ov-extra"><summary>源码 · 分位数缩放和截断</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/rlds/utils/data_utils.py#L81-L93">data_utils.py · L81–93</a></div><pre class="ovcode"><code><span data-ln="81">            elif normalization_type == NormalizationType.BOUNDS_Q99:</span>
 <span data-ln="82">                low = metadata[key][&quot;q01&quot;]</span>
 <span data-ln="83">                high = metadata[key][&quot;q99&quot;]</span>
@@ -186,7 +213,9 @@
 <span data-ln="91">                    x,</span>
 <span data-ln="92">                ),</span>
 <span data-ln="93">            )</span></code></pre>
+</details>
 <p>推算：先减去下限把左端移到零，再除以跨度得到相对位置。乘二后减一，就把单位区间搬到两端为 −1 和 1 的区间。代码在分母加微量防止除零，并把越界值截到最近端点。未启用的维度直接透传，常量维另行置零。$$u=\operatorname{clip}\left(2\frac{x-L}{H-L+10^{-8}}-1,-1,1\right).$$代入 x＝0.010，得到 u≈0.357971。Bridge 的最后一维夹爪跳过这一步缩放，仍参与后面的离散化。</p>
+<details class="ov-extra"><summary>源码 · 把动作变成词表编号</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/action_tokenizer.py#L31-L32">action_tokenizer.py · L31–32</a></div><pre class="ovcode"><code><span data-ln="31">        self.bins = np.linspace(min_action, max_action, self.n_bins)</span>
 <span data-ln="32">        self.bin_centers = (self.bins[:-1] + self.bins[1:]) / 2.0</span></code></pre>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/action_tokenizer.py#L40-L45">action_tokenizer.py · L40–45</a></div><pre class="ovcode"><code><span data-ln="40">        action = np.clip(action, a_min=float(self.min_action), a_max=float(self.max_action))</span>
@@ -195,9 +224,11 @@
 <span data-ln="43">        # Handle single element vs. batch</span>
 <span data-ln="44">        if len(discretized_action.shape) == 1:</span>
 <span data-ln="45">            return self.tokenizer.decode(list(self.tokenizer.vocab_size - discretized_action))</span></code></pre>
+</details>
 <p>论文说每维 256 档。实现用 linspace 连同两端取 256 个点，中间只有 255 段。从 −1 出发，每次前进 2/255，所以第 j 个边界是 \(b_j=-1+2j/255\)。给 u 加一再除以步长，得到它走过的段数。对内部点向下取整，digitize 再给出从 1 开始的编号。</p>
-<p>推算：\((u+1)255/2≈173.141\)，落在第 173 和 174 号边界之间，返回 174。Llama 原词表有 32000 项，倒着取号得到 32000−174＝31826。45 行先把编号转回字符串，后面才能和提示拼成训练样本。这样可以借用词表尾部的低频符号，绕开预留特殊符号只有 100 个的限制。</p>
+<p>推算：\((u+1)255/2≈173.141\)，落在第 173 和 174 号边界之间，返回 174。Llama 原词表有 32000 项，倒着取号得到 32000−174＝31826。训练时先把编号转回字符串，后面才能和提示拼成训练样本。这样可以借用词表尾部的低频符号，绕开预留特殊符号只有 100 个的限制。</p>
 <h4 id="decode">反向验算｜为什么最后两个编号落到同一个位置</h4>
+<details class="ov-extra"><summary>源码 · 从编号恢复连续值</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L495-L504">modeling_prismatic.py · L495–504</a></div><pre class="ovcode"><code><span data-ln="495">    def __init__(self, config: OpenVLAConfig) -&gt; None:</span>
 <span data-ln="496">        super().__init__(config)</span>
 <span data-ln="497">        self.norm_stats = config.norm_stats</span>
@@ -224,11 +255,15 @@
 <span data-ln="534">        )</span>
 <span data-ln="535"></span>
 <span data-ln="536">        return actions</span></code></pre>
-<p>模型输出层补齐到 32064，504 行先扣掉 64。用 32000 减去 31826 得到 174，再减一回到下标 173。中心是两端的平均，所以 \(c_j=(b_j+b_{j+1})/2=-1+(2j+1)/255\)。反解上面的缩放，先加一再除二，乘跨度后移回下限。忽略训练时的微量项，得到</p>
+</details>
+<p>模型为了让矩阵尺寸对齐，把输出层从 32000 补齐到 32064。还原动作前要先扣掉多出的 64 项，否则尺上的读数会偏移整整 64 格。用 32000 减去 31826 得到 174，再减一回到下标 173。中心是两端的平均，所以 \(c_j=(b_j+b_{j+1})/2=-1+(2j+1)/255\)。反解上面的缩放，先加一再除二，乘跨度后移回下限。忽略训练时的微量项，得到</p>
 <p>$$\hat x=L+\frac{c_j+1}{2}(H-L)=L+\frac{j+0.5}{255}(H-L).$$推算代入 j＝173 得 0.01008023，误差约 0.00008023。区间内舍入到中心的误差至多半格，约 0.000112。区间外的动作已经被截断，这个界随之失效。</p>
-<p>取 u＝1，digitize 返回 256，对应 ID 31744。减一得到 255，但中心数组最大下标是 254，所以裁到 254。ID 31745 也落在这里。反过来，如果误生成普通低编号词元，裁剪同样可能给出端点附近的动作。因此检查输出是否合法，要在裁剪前看编号。</p>
+<p>用全部观测范围做同样的 255 段划分，每段约为 (0.417＋0.401)÷255≈0.00321。用中间 98% 的范围，每段约为 0.05704÷255≈0.000224。推算后一把尺在常见区间里细了约 14 倍。代价也能直接试出来：第一维输入 0.04 和 0.40 都会碰到上限，解码时再也分不出原先想走多远。</p>
+<p>现在让夹爪执行这一步。假设其余六个编号也已经选好，程序就按各维自己的统计值重复还原，把平移、转动和夹爪命令一起交给控制器。0.01008023 是送出的第一维命令，实际走了多远还取决于机械臂的响应。下一张照片会把执行偏差带回模型。</p><p>把这把尺子用到最右端会怎样？取 u＝1，digitize 返回 256，对应 ID 31744。减一得到 255，但中心数组最大下标是 254，所以裁到 254。ID 31745 也落在这里。反过来，如果误生成普通低编号词元，裁剪同样可能给出端点附近的动作。因此检查输出是否合法，要在裁剪前看编号。</p>
 <h4 id="data">3.3 先让不同机械臂回答同一种问题</h4>
+<p>把上面的尺子拿给另一台机械臂，问题就来了。假如它每次更新走得更远，同样的 31826 可能恰好代表另一段位移。解决办法是先把动作整理成相同顺序，再让每个数据集用自己的统计量换算。训练时模型学习各自在常见范围里的相对幅度，部署时调用者指定恢复哪把尺子。机械臂的末端指手腕和夹爪所在的一端，规定它往哪儿移动，能把各台机器不同的关节构造留给各自控制器处理。</p>
 <p>Open X-Embodiment（OpenX）当时汇集了 70 多个数据集、超过两百万条轨迹。若一段录像给的是关节角，另一段给的是手在空间里的位移，同一个编号就有两种含义。作者筛出有第三人称镜头、单臂、末端控制的操作记录，再沿用 Octo 的思路提高多样场景的采样权重。最终使用约 97 万条轨迹。</p>
+<details class="ov-extra"><summary>源码 · 选择单帧与单步监督</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/datasets.py#L92-L105">datasets.py · L92–105</a></div><pre class="ovcode"><code><span data-ln="92">        per_dataset_kwargs, weights = get_oxe_dataset_kwargs_and_weights(</span>
 <span data-ln="93">            self.data_root_dir,</span>
 <span data-ln="94">            mixture_spec,</span>
@@ -243,14 +278,21 @@
 <span data-ln="103">                window_size=1,                                      # If we wanted to feed / predict more than one step</span>
 <span data-ln="104">                future_action_window_size=0,                        # For action chunking</span>
 <span data-ln="105">                skip_unlabeled=True,                                # Skip trajectories without language labels</span></code></pre>
-<p>数据加载器选主相机和语言，关闭深度和本体感觉（机器人自己测得的关节等状态）。当前窗口长度为一，未来窗口为零，跳过无语言标签的轨迹。这里就决定了模型看不到上一帧，也没有未来动作块作为监督。附录 A 再看 DROID 何时退出混合。</p>
-<h4 id="cost">3.4–3.5 为什么选 224 像素，还要反复训练</h4>
-<p>作者先在 Bridge 上试配方。五项多物体语言任务中，LLaVA 比 IDEFICS‑1 高 35 个百分点，单物体时却相近。换 Prismatic 后，作者报告简单任务和语言任务又有约 10 个百分点改善。这个筛选同时改变多项条件，双视觉分支单独贡献多少仍需消融。</p>
+</details>
+<p>数据加载器选主相机和语言，关闭深度和本体感觉（机器人自己测得的关节等状态）。当前窗口长度为一，未来窗口为零，跳过无语言标签的轨迹。这里就决定了模型看不到上一帧，也没有未来动作块作为监督。混合数据中有一个叫 DROID 的机器人示范集，覆盖了许多不同场景，早期约占抽样的十分之一。模型对这部分动作一直预测得较差，作者在最后约三分之一的训练里移除了它，重新分配抽样机会。</p>
+<h4 id="cost">3.4 先在一台机械臂上试出训练方案</h4>
+<p>如果每换一次视觉网络就把全部数据跑完，筛选成本会很高。于是作者把比较范围收窄到 Bridge 的水槽场景。这里可以让桌上的物体保持不变，只改问题中的名词。模型能否改变伸手方向，比单独给它一件物品更容易区分几种看图问答模型。</p>
+<p>先比较三种看图问答模型。在五项多物体语言任务中，LLaVA 比 IDEFICS‑1 高 35 个百分点，单物体时却相近。换 Prismatic 后，作者报告简单任务和语言任务又有约 10 个百分点改善。这个筛选同时改变多项条件，双视觉分支单独贡献多少仍需消融。</p>
 <p>提高分辨率会增加图块数。每个位置都要同前面的位置比较，长度从 1 累加到 N，把正序和倒序配对，每对都是 N+1，所以共有 N(N+1)/2 对。推算 276 个位置有 38,226 对。实测 384 像素训练用时约为 224 的三倍，任务成绩没有观察到提升，因此保留 224。这个耗时还包含视觉网络和前馈层。</p>
-<p>识别物体类别时可以忽略几毫米的偏移，抓电池却可能因此落空。作者选择让视觉权重一起更新。训练词元准确率超过 95% 前，真机表现仍在改善。最终跑了 27 轮，学习率固定为 0.00002，预热没有观察到收益。64 张 A100 每张放 32 个样本，全局批量 2048。推算 64×14×24＝21,504 卡时，与论文约 21,500 相符。</p>
-<div class="note-warn">训练时前面几维由正确答案提供，部署时来自模型自己。即使假设七维独立、每维正确率都为 95%，推算全对也只有 0.95 的七次方，约 69.8%。真实维度有关联，接近的编号也可能抓成功。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S3">回到原文 ↗</a></p></section>
+<p>识别物体类别时可以忽略几毫米的偏移，抓电池却可能因此落空。作者选择让视觉权重一起更新。把模型猜对的动作编号数除以要预测的编号总数，就得到训练词元准确率。在它超过 95% 前，真机表现仍在改善。最终跑了 27 轮，学习率固定为 0.00002，预热没有观察到收益。</p>
+<h4 id="hardware">3.5 训练需要一座集群，部署时需要什么？</h4>
+<p>一次参数更新要汇集许多张卡各自处理的示范帧。64 张 A100 每张放 32 个样本，全局批量 2048。连续训练 14 天，推算 64×14×24＝21,504 卡时，与论文约 21,500 相符。</p><p>部署时省去了反向传播和优化器状态。若每个权重用 16 位浮点数（bfloat16）保存，每个占两字节。推算 70 亿个参数的权重本身约占 14 GB，完整模型载入约需 15 GB。单张 RTX 4090 每秒能给出约六步动作，记为 6 Hz。机器人旁边放不下这样的计算机时，还可以把图片和指令发给远程服务器，代价是每一次反馈都要等网络往返。</p>
+<div class="note-warn">训练时前面几维由正确答案提供，部署时来自模型自己。即使假设七维独立、每维正确率都为 95%，推算全对也只有 0.95 的七次方，约 69.8%。真实维度有关联，接近的编号也可能抓成功。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S3">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-4">4 代码库｜从一次训练更新走到一次在线请求</h3><div class="note-ask">有了动作编号，训练时怎样只为答案计分？上线后没有答案，模型又从哪里拿到下一维的输入？</div><div class="note-pre">训练可以把正确答案整串放进输入，用因果遮挡防止当前位置偷看后文，这叫教师强制。推理只能把刚生成的编号接回输入。为节省重复计算，可以暂存各层已经算过的键和值，称为 KV 缓存。</div>
 <h4 id="training">原生训练入口｜哪些参数收到梯度</h4>
+<p>沿用刚才的示例，第一维标准答案是 31826。模型会给整个词表打分，训练的第一项要求是把 31826 的概率提高。预测第二维时，输入里再给出正确的第一维。于是一次前向就能考查所有位置，每个位置只看到自己前面的标准答案。部署时第一维要靠模型自己选，选错还会改变后面的预测。</p>
+<p>工程上还得决定哪些部分可以跟着错误一起改。选择冻结视觉网络时，模型仍然要看图，只是训练不会改变它提取视觉特征的方式。全量训练则让同一个预测错误沿语言层、投影器一路传回视觉网络。</p>
+<details class="ov-extra"><summary>源码 · 加载权重和切换训练范围</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L50-L53">train.py · L50–53</a></div><pre class="ovcode"><code><span data-ln="50">    # VLAConfig (`prismatic/conf/vla.py`); override with --vla.type `VLARegistry.&lt;VLA&gt;.vla_id`</span>
 <span data-ln="51">    vla: VLAConfig = field(</span>
 <span data-ln="52">        default_factory=VLAConfig.get_choice_class(VLARegistry.DINOSIGLIP_224PX_MX_OXE_MAGIC_SOUP_PLUS.vla_id)</span>
@@ -269,6 +311,10 @@
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L179-L180">train.py · L179–180</a></div><pre class="ovcode"><code><span data-ln="179">    overwatch.info(f&quot;Invoking `VLM.freeze_backbones()` for `{vla_id}` =&gt; Stage: `{stage}`&quot;)</span>
 <span data-ln="180">    vlm.freeze_backbones(stage)</span></code></pre>
 <p>train.py 的类型配置默认选双视觉 OpenX，命令行可以覆盖。给定已有机器人检查点时走 load_vla，否则从 Prismatic VLM 起步。全开时选择 vla-full-train，冻结视觉时用 vla-train，夹层策略则保留视觉、投影和末端语言层等更新。真正改变可训练性的是 180 行的 freeze_backbones。</p>
+</details>
+
+
+<details class="ov-extra"><summary>源码 · 生成训练批次并保存统计量</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L191-L204">train.py · L191–204</a></div><pre class="ovcode"><code><span data-ln="191">    vla_dataset, action_tokenizer, collator = get_vla_dataset_and_collator(</span>
 <span data-ln="192">        cfg.data_root_dir,</span>
 <span data-ln="193">        cfg.vla.data_mix,</span>
@@ -284,6 +330,10 @@
 <span data-ln="203">    if overwatch.is_rank_zero():</span>
 <span data-ln="204">        save_dataset_statistics(vla_dataset.dataset_statistics, run_dir)</span></code></pre>
 <p>工厂把同一模型的图像变换、分词器与提示构造器交给数据管线。主进程另存统计量，这样部署时才能把 31826 还原到正确的位移尺度。</p>
+</details>
+<p>训练程序接下来要把录像制成成批的问题与答案。示范数据按轨迹保存，读取时抽出单帧，构造文字和图像输入。不同指令长短不一，合成批次时在短序列末尾补空位，同时标记哪些位置不应计分。</p>
+
+<details class="ov-extra"><summary>源码 · 构造问题、答案和标签</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/datasets.py#L40-L55">datasets.py · L40–55</a></div><pre class="ovcode"><code><span data-ln="40">        dataset_name, action = rlds_batch[&quot;dataset_name&quot;], rlds_batch[&quot;action&quot;][0]</span>
 <span data-ln="41">        img = Image.fromarray(rlds_batch[&quot;observation&quot;][&quot;image_primary&quot;][0])</span>
 <span data-ln="42">        lang = rlds_batch[&quot;task&quot;][&quot;language_instruction&quot;].decode().lower()</span>
@@ -307,7 +357,9 @@
 <span data-ln="63">        labels[: -(len(action) + 1)] = IGNORE_INDEX</span>
 <span data-ln="64">        if not self.predict_stop_token:</span>
 <span data-ln="65">            labels[-1] = IGNORE_INDEX</span></code></pre>
-<p>取第一帧、第一步动作和小写指令。问题交给 human，七维动作编码成的字符串交给 gpt，再整体分词。复制输入作标签后，除了最后八项都写成忽略值 −100。最后一项是结束符 EOS。论文简写为只监督动作，公开变换默认还预测结束符，关闭 predict_stop_token 才会屏蔽它。</p>
+</details>
+<p>从轨迹里抽到的一步自成一个训练样本。把小写指令放进问题，把七维动作编码成回答，再把问答一起转成编号。复制输入作标签后，除了最后八项都写成忽略值 −100。最后一项是结束符 EOS。论文简写为只监督动作，公开变换默认还预测结束符，关闭 predict_stop_token 才会屏蔽它。</p>
+<details class="ov-extra"><summary>源码 · 插入图像标签并调用语言模型</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/models/vlms/prismatic.py#L368-L375">prismatic.py · L368–375</a></div><pre class="ovcode"><code><span data-ln="368">        with torch.set_grad_enabled(self.vision_backbone_requires_grad):</span>
 <span data-ln="369">            if isinstance(pixel_values, dict):</span>
 <span data-ln="370">                patch_features = self.vision_backbone({k: pixel_values[k][multimodal_indices] for k in pixel_values})</span>
@@ -333,7 +385,11 @@
 <span data-ln="475">            inputs_embeds=fused_embeddings,</span>
 <span data-ln="476">            labels=fused_labels,</span>
 <span data-ln="477">            use_cache=use_cache,</span></code></pre>
-<p>原生 PrismaticVLM 可分别接收两路图像字典。视觉梯度开关决定是否记录该段计算，投影在开关作用域之外。图 2 的图块插入也要在标签中补 256 个忽略位。全图文批次最终以 inputs_embeds 和 fused_labels 进入语言骨干。推算前面 20 个提示词加 7 个动作和 EOS，再加图块，输入长度 284，最后一个提示位置用来预测 31826。</p>
+<p>原生 PrismaticVLM 可分别接收两路图像字典。视觉梯度开关决定是否记录该段计算，投影在开关作用域之外。插入图块时还要在标签中补 256 个忽略位。全图文批次最终以 inputs_embeds 和 fused_labels 进入语言骨干。推算前面 20 个提示词加 7 个动作和 EOS，再加图块，输入长度 284，最后一个提示位置用来预测 31826。</p>
+</details>
+<p>顺着前面的 20 个提示位置数一遍。完整序列是一个开头标记、256 个图块、余下 19 个提示位置、七个动作以及一个结束符。图像和问题是给定条件，损失只奖励答对后面的内容。忽略图块的标签仍允许动作误差改变视觉特征，因为动作预测读取了这些图块。</p>
+
+<details class="ov-extra"><summary>源码 · 错开一位计算交叉熵</summary>
 <div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L1233-L1241">modeling_llama.py · L1233–1241</a></div><pre class="ovcode"><code><span data-ln="1233">            shift_logits = logits[..., :-1, :].contiguous()</span>
 <span data-ln="1234">            shift_labels = labels[..., 1:].contiguous()</span>
 <span data-ln="1235">            # Flatten the tokens</span>
@@ -343,9 +399,12 @@
 <span data-ln="1239">            # Enable model parallelism</span>
 <span data-ln="1240">            shift_labels = shift_labels.to(shift_logits.device)</span>
 <span data-ln="1241">            loss = loss_fct(shift_logits, shift_labels)</span></code></pre>
-<p>模型去掉最后一行预测，标签去掉第一个位置，两边恰好错开一格。记图文条件为 C，动作是 \(a_1,\ldots,a_7\)。从联合概率等于前项概率乘以后项条件概率出发，每次拆出最后一维，直到只剩第一维。于是</p>
+</details>
+<p>推算这串输入共 284 个位置。第 276 个位置是提示的末尾，由它预测第 277 个位置上的 31826。模型去掉最后一行预测，标签去掉第一个位置，两边恰好错开一格。记图文条件为 C，动作是 \(a_1,\ldots,a_7\)。从联合概率等于前项概率乘以后项条件概率出发，每次拆出最后一维，直到只剩第一维。于是</p>
 <p>$$P(a_{1:7}\mid C)=\prod_{i=1}^7 P(a_i\mid C,a_{\lt i}).$$设第 i 步各词得分为 \(z_{ik}\)。取指数使权重为正，再除以总和得到概率。最大化正确串的概率等价于最小化负对数，乘积变成和。对未忽略的 M 个位置取均值，得到本站补全的交叉熵展开式。</p>
 <p>$$\mathcal L=\frac1M\sum_{i=1}^M\left(\log\sum_k e^{z_{ik}}-z_{i,a_i}\right).$$推算若前两项正确概率是 0.8、0.5，联合概率是 0.4，平均损失为 −ln(0.4)/2≈0.458。单样本默认再把 EOS 当第八项；批量训练按所有有效位置归约。</p>
+<p>有了损失，就能沿计算过程反向求出每个可训练参数该往哪个方向改。梯度裁剪限制单次更新前的梯度大小，防止个别批次造成过大波动。AdamW 会利用历史梯度调整各个参数的步幅。下一批样本使用更新后的权重，反复遍历示范才有了意义。</p>
+<details class="ov-extra"><summary>源码 · 优化器、反向传播和保存</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/fsdp.py#L242-L243">fsdp.py · L242–243</a></div><pre class="ovcode"><code><span data-ln="242">            self.optimizer = AdamW(groups, lr=self.learning_rate)</span>
 <span data-ln="243">            self.lr_scheduler = get_constant_schedule(self.optimizer)</span></code></pre>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/training/strategies/base_strategy.py#L290-L301">base_strategy.py · L290–301</a></div><pre class="ovcode"><code><span data-ln="290">                    # [Contract] self.vlm.forward() must automatically compute `loss` and return!</span>
@@ -373,7 +432,11 @@
 <span data-ln="380">                        metrics.run_dir, metrics.global_step, epoch, loss.item(), only_trainable=not save_full_model</span>
 <span data-ln="381">                    )</span></code></pre>
 <p>train.py 的 <a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/train.py#L207-L251">run_setup 与 run_vla_training</a> 负责准备分片训练。FSDP 把参数、梯度和优化器状态分到多卡，常量分支用 AdamW 和恒定调度。run_vla_training 把批次交给刚才的前向，取 loss 反传，裁剪梯度后更新参数，推进调度并清空梯度。步数到限或达到保存间隔时写检查点。动作准确率和连续值绝对误差在反传之后统计，只用于监控。</p>
-<h4 id="serve">部署入口｜图 2 的紫色编号如何按顺序出现</h4>
+</details>
+
+<h4 id="serve">部署入口｜一次请求怎样生成完整动作</h4>
+<p>现在把记录里的标准答案拿走。客户端只发来一张照片、任务指令和数据集名称。服务把“把茄子放进锅里”放进一个固定问题，意思是“机器人应该采取什么动作才能把茄子放进锅里？”生成的七个符号依次占据平移、转动和夹爪的位置。换句话说，编号本身只说明幅度，它在回答中排第几才决定控制哪一维。</p>
+<details class="ov-extra"><summary>源码 · 装载服务与响应请求</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/deploy.py#L58-L62">deploy.py · L58–62</a></div><pre class="ovcode"><code><span data-ln="58">def get_openvla_prompt(instruction: str, openvla_path: Union[str, Path]) -&gt; str:</span>
 <span data-ln="59">    if &quot;v01&quot; in openvla_path:</span>
 <span data-ln="60">        return f&quot;{SYSTEM_PROMPT} USER: What action should the robot take to {instruction.lower()}? ASSISTANT:&quot;</span>
@@ -395,6 +458,9 @@
 <span data-ln="104">            inputs = self.processor(prompt, Image.fromarray(image).convert(&quot;RGB&quot;)).to(self.device, dtype=torch.bfloat16)</span>
 <span data-ln="105">            action = self.vla.predict_action(**inputs, unnorm_key=unnorm_key, do_sample=False)</span></code></pre>
 <p>服务的 /act 路由取得 RGB 图、指令和统计键。AutoProcessor 与 AutoModelForVision2Seq 从同一路径加载，发布配置把后者指向 OpenVLAForActionPrediction。主版本用 In 与 Out 格式，早期 v01 才用聊天模板。处理器拼好图文，浮点输入和权重用 bfloat16，编号保持整数。do_sample=False 关闭随机采样。</p>
+</details>
+
+<details class="ov-extra"><summary>源码 · 生成第一维和后续维度</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/extern/hf/modeling_prismatic.py#L510-L518">modeling_prismatic.py · L510–518</a></div><pre class="ovcode"><code><span data-ln="510">        # If the special empty token (&#x27;&#x27;) does not already appear after the colon (&#x27;:&#x27;) token in the prompt</span>
 <span data-ln="511">        # (after &quot;OUT:&quot; or &quot;ASSISTANT:&quot;), insert it to match the inputs seen at training time</span>
 <span data-ln="512">        if not torch.all(input_ids[:, -1] == 29871):</span>
@@ -420,29 +486,43 @@
 <span data-ln="335">                inputs_embeds=None,</span>
 <span data-ln="336">                labels=None,</span>
 <span data-ln="337">                use_cache=use_cache,</span></code></pre>
-<p>如果提示末尾缺少训练时的空白编号 29871，先补上。bridge_orig 的统计向量长七，所以最多生成七项。首轮走<a href="#fusion">图文前向</a>，276 个位置产生第一个编号。启用缓存后，prepare_inputs_for_generation 只留最新一项，单词元分支要求批量为一并带过去的键值。</p>
+</details>
+<p>为了让推理时的提问与训练样本一致，模型连末尾的空白也要保留。如果提示末尾缺少训练时的空白编号 29871，先补上。bridge_orig 的统计向量长七，所以最多生成七项。首轮走<a href="#fusion">图文前向</a>，276 个位置产生第一个编号。启用缓存后，prepare_inputs_for_generation 只留最新一项，单词元分支要求批量为一并带过去的键值。</p>
+<details class="ov-extra"><summary>源码 · 按层更新缓存</summary>
 <div class="ovsrc"><a href="https://github.com/huggingface/transformers/blob/v4.40.1/src/transformers/models/llama/modeling_llama.py#L650-L654">modeling_llama.py · L650–654</a></div><pre class="ovcode"><code><span data-ln="650">        if past_key_value is not None:</span>
 <span data-ln="651">            # sin and cos are specific to RoPE models; cache_position needed for the static cache</span>
 <span data-ln="652">            cache_kwargs = {&quot;sin&quot;: sin, &quot;cos&quot;: cos, &quot;cache_position&quot;: cache_position}</span>
 <span data-ln="653">            key_states, value_states = past_key_value.update(key_states, value_states, self.layer_idx, cache_kwargs)</span>
 <span data-ln="654"></span></code></pre>
+</details>
 <p>每层按自身层号更新缓存。推算第二轮送入 31826 后，键值长度变成 277，输出第二维。第七次选词时键值长度为 282，最后选出的夹爪编号无需再进网络。生成结果尾部七项经<a href="#decode">中心查表与逆缩放</a>返回给调用者。下一帧重新发请求，重新编码图像，服务没有把这份缓存当成跨帧记忆。</p>
-<div class="note-warn">服务只返回动作数组，控制器何时执行由调用方决定。若把另一个数据集的统计键传进来，同一编号也会变成另一段位移。完整训练循环可查，作者最终运行中每次切换数据的外部作业记录仍需另行核对。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S4">回到原文 ↗</a></p></section>
+<div class="note-warn">服务只返回动作数组，控制器何时执行由调用方决定。若把另一个数据集的统计键传进来，同一编号也会变成另一段位移。完整训练循环可查，作者最终运行中每次切换数据的外部作业记录仍需另行核对。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S4">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-5">5 实验｜优势来自哪台机器人，换个任务还剩多少？</h3><div class="note-ask">同一个模型可以直接部署，也可以先看新示范再部署。这两种分数各自回答什么问题？把计算预算压低后，应该再测什么？</div><div class="note-pre">一次从初始状态执行到任务结束的试验叫 rollout。作者让不同方法从配对的物体和机器人状态出发。下文 ± 表示论文报告的标准误，百分点表示直接相减。部分任务允许半分，因此得分率可以包含未完整完成的尝试。</div>
 <h4 id="direct">5.1 不再微调｜把摘要中的 16.5 拆开</h4>
+<p>作者把四种策略送上两台训练数据里出现过的机器人。第一台是水槽旁的 WidowX，训练资料来自 BridgeData V2。第二台是 Google 的移动操作机器人，可以在台面上取物、挪动物体或开抽屉。这里的“直接”指测试前不给模型补课。陌生的可以是物品、摆放方式或命令，机器人本身已经有示范进入过训练。</p>
+<p>最小的 RT‑1‑X 约有 3500 万参数，Octo 约有 9300 万。二者都用部分 OpenX 数据训练策略。另两种策略从大型视觉语言模型起步，RT‑2‑X 用约 35 万条机器人轨迹，OpenVLA 用约 97 万条。这样的比较能告诉实验室拿来就用的效果，也把模型规模、视觉网络和训练数据的影响混在了一起。</p>
+<p>先试“把茄子放进锅里”。简化版把夹爪摆在茄子正上方，常规版则让手从固定的偏远位置出发。目标没变，后者多考了寻找目标和水平接近。两种条件各试十次，RT‑2‑X 从 7 分降到 5 分，OpenVLA 两次都得满分。若再添上杂物，OpenVLA 也降到 7.5 分。此时只向正确物体移动就有半分。因此这里的 75% 并不等于把茄子完整放进锅的频率。</p>
 <figure class="paper-fig" id="fig3"><div class="imgs one"><a href="openvla/fig/bridge_results.png"><img src="openvla/fig/bridge_results.png" alt="纵轴为得分率，横轴从总平均展开到五类能力。红柱 OpenVLA 与绿柱 "></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F3">原文图 3</a>。怎么看？</b>纵轴为得分率，横轴从总平均展开到五类能力。红柱 OpenVLA 与绿柱 RT‑2‑X 在视觉变化上相差很大，在语义泛化上却反过来。蓝色 RT‑1‑X 和橙色 Octo 的总平均分别为 18.5% 和 20.0%。</figcaption></figure>
-<p>在 WidowX 上，17 项各做 10 次。表 4 的 OpenVLA 得 70.6±3.2%，RT‑2‑X 得 50.6±3.5%。只看视觉变化，红绿两柱为 87% 和 52%。换成白胶带、骷髅玩具等语义测试，红柱 36.3%，低于绿柱 38.8%。RT‑2‑X 训练时还混入互联网任务，可能保留了更多语言知识，两个模型的差异无法单独验证这一解释。</p>
-<figure class="paper-fig" id="fig4"><div class="imgs one"><a href="openvla/fig/rt1_results.png"><img src="openvla/fig/rt1_results.png" alt="同样的颜色，右侧换成了 Google 机器人。先看最右边，分布外两根高柱"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F4">原文图 4</a>。怎么看？</b>同样的颜色，右侧换成了 Google 机器人。先看最右边，分布外两根高柱都为 82.9%。中间熟悉场景才拉开距离，红柱 88%，绿柱 72%。</figcaption></figure>
+<p>在 WidowX 上，17 项各做 10 次。表 4 的 OpenVLA 得 70.6±3.2%，RT‑2‑X 得 50.6±3.5%。只看视觉变化，OpenVLA 得 87%，RT‑2‑X 得 52%。换成白胶带、骷髅玩具等语义测试，OpenVLA 得 36.3%，略低于 RT‑2‑X 的 38.8%。RT‑2‑X 训练时还混入互联网任务，可能保留了更多语言知识，两个模型的差异无法单独验证这一解释。</p>
+<p>Google 机器人的测试把两类情况分开。一类是见过的任务与条件，例如拿起可乐罐。另一类叫分布外测试（OOD），会换成训练没见过的物体、关系或概念。例如把可乐罐移到泰勒·斯威夫特的照片旁，需要先把人名与人像对应起来。五项熟悉任务里两个大模型分别拿到 22 和 18 分，七项陌生任务里都拿到 29 分。领先的那四分究竟来自哪里，现在就能看清了。</p>
+<figure class="paper-fig" id="fig4"><div class="imgs one"><a href="openvla/fig/rt1_results.png"><img src="openvla/fig/rt1_results.png" alt="横轴依次是总平均、熟悉任务和陌生任务，纵轴是成功率。红色代表 OpenVLA，绿色代表 RT‑2‑X。先看最右边，分布外两根高柱"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F4">原文图 4</a>。怎么看？</b>同样的颜色，右侧换成了 Google 机器人。先看最右边，分布外两根高柱都为 82.9%。中间熟悉场景才拉开距离，红柱 88%，绿柱 72%。</figcaption></figure>
 <p>表 6 的 12 项各做 5 次。OpenVLA 得 51/60，即 85.0±4.6%，RT‑2‑X 得 47/60，即 78.3±5.4%。差距来自熟悉场景多完成四次。作者把该平台概括为相近。</p>
 <p>推算：逐行累加表 4，得到 120 分和 86 分。与表 6 合并后，双方分母相同，可以先减分子再除。$$\frac{(120-86)+(51-47)}{170+60}=\frac{38}{230}\approx16.52\%.$$这就复现了摘要的 16.5 个百分点。若先让每个平台各占一半，则为 (20＋6.67)÷2≈13.33 个百分点。两个数分别回答随机抽一次试验、随机选一个平台时的差距。</p>
 <h4 id="adapt">5.2 新增 10 至 150 条示范｜看任务，再选策略</h4>
+<p>接下来让几种策略一起学新东西。研究者把同样的目标任务示范交给各方法，在固定工作台和可移动工作台上分别测试 Franka 机械臂。第一处每秒更新五次，第二处每秒十五次。每个任务有 10 至 150 条示范。RT‑2‑X 的接口不开放这类训练，因此这一轮没有它。</p>
+<p>最值得区分的是两个起点。OpenVLA 已经看过许多机械臂怎样行动，另一个版本从会看图问答的 Prismatic 直接学新任务。二者都懂图文，只有前者积累了跨机器人经验。再加入经过机器人预训练的 Octo 和从目标示范开始训练的 Diffusion Policy，就能看看这种经验在哪些任务上值得付出成本。</p>
+<p>Diffusion Policy 先生成一段带噪声的候选轨迹，结合当前观察逐步去噪，使轨迹接近示范动作。倒玉米时，抓碗、移到锅上、连续转动手腕要衔接好。一次规划一段动作，能让相邻动作共同决定如何完成倾倒。为了区分动作接口和训练经验的作用，作者又限制了一个版本，让它也只能看一帧、走一步。</p>
 <figure class="paper-fig" id="fig5"><div class="imgs one"><a href="openvla/fig/finetune_results.png"><img src="openvla/fig/finetune_results.png" alt="每组横向比较五种方法。蓝色是完整 Diffusion Policy，灰色"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F5">原文图 5</a>。怎么看？</b>每组横向比较五种方法。蓝色是完整 Diffusion Policy，灰色是对齐接口的版本，橙色是 Octo，粉色跳过机器人预训练，红色从 OpenVLA 继续训练。先找倒玉米的蓝柱，再找按指令移物的红柱。</figcaption></figure>
-<p>六个桌面任务用 5 Hz，另一个扫桌任务用 15 Hz。完整 Diffusion Policy 看两步图像与本体状态，输出绝对位置序列。5 Hz 时预测八步、执行前三步，15 Hz 时预测十六步、执行前八步。灰色版本才与 OpenVLA 一样只看一张图、预测一次相对动作。粉色 scratch 仍有 Prismatic 的视觉语言预训练。</p>
-<p>倒玉米时蓝柱达 93.3%，红柱只有 53.3%。换成听指令把指定物品移到盘上，红柱 69.4%，蓝柱 19.4%。固定指令下，动作是否连贯很关键。桌上出现多个候选目标后，先选对物体才有得分机会。盖毛巾又是反例，Octo 达 91.7%，OpenVLA 只有 50%。</p>
-<p>图 5 的总柱给出 63.8% 与 43.4%，相减得到摘要的 20.4 个百分点。<a href="#n-b">附录 B</a> 会重算表 7，展示为什么引用这组差值时必须注明取自图 5。</p>
+<p>六个桌面任务用 5 Hz，另一个扫桌任务用 15 Hz。完整 Diffusion Policy 看两步图像与本体状态，输出绝对位置序列。5 Hz 时预测八步、执行前三步，15 Hz 时预测十六步、执行前八步。对齐接口的扩散策略只看一张图，每次只预测一个相对动作。</p>
+<p>倒玉米时，完整扩散策略得 93.3%，限制接口后依然有 80%，OpenVLA 只有 53.3%。换成听指令把指定物品移到盘上，OpenVLA 得 69.4%，两种扩散策略分别为 19.4% 和 27.8%。如果从 Prismatic 直接学移物，成绩也只有 16.7%。这组对照说明，通用的图文经验本身还不足以让机械臂照着语言准确行动。固定指令下，动作是否连贯很关键。桌上出现多个候选目标后，先选对物体才有得分机会。盖毛巾又是反例，Octo 达 91.7%，OpenVLA 只有 50%。</p>
+<p>为什么扫桌会影响总平均？桌面六项共 99 次，每次满分 1 分。扫桌另有 30 次，每次满分 2 分，扫进一两件物品就得 1 分，三件全进才得 2 分。这样 129 次试验共有 159 分。由分项成绩反推，OpenVLA 拿到 66.5＋35 分，完整 Diffusion Policy 拿到 48＋21 分。</p>
+<p><b>推算。</b>101.5÷159≈63.8%，69÷159≈43.4%，两者相差约 20.4 个百分点。这正好复现图 5。按总分合并意味着一次扫桌的权重相当于两次桌面试验。若想把一次试验看作一次机会，可以改用<a href="#score">每次等权的算法</a>。</p>
 <h4 id="lora">5.3 哪些权重值得动</h4>
+<p>前面每学一个新任务就更新整套模型，使用八张 A100 训练约 5 至 15 小时。如果只有一张卡，直觉上可以只改离输出最近的几层。可假如模型连透明杯沿都没看清，只改最后的动作选择未必有用。于是作者也试着让视觉部分一起变，只冻结语言模型中间的大部分层。这种两头可训练、中间固定的安排叫夹层微调。</p>
+<p><b>从这里到量化实验，实验对象换了。</b>作者使用只保留 SigLIP 的较小版本，机器人数据也换成 Octo 的训练混合。微调比较选胡萝卜入碗和听指令移物入盘，两项共 33 次试验。这样既能看固定动作，也能看指令有没有改变物体选择。</p>
 <div class="note-pre">低秩适配（LoRA）固定原来的权重矩阵，在旁边加一条窄通路。它先把输入压到 r 维，再投回输出宽度。训练只改这两步的参数，合并时可以把两步的乘积加回原矩阵。</div>
 <p>推算：输入宽 d、输出宽 m 的线性层原有 md 个权重。新增矩阵分别有 rd 和 mr 项，故占比为 \(r(d+m)/(md)\)。若两端都是 4096、r＝32，则新增 262,144 项，占该层 1.56%。表 1 全模型口径是 97.6÷7188.1≈1.36%，各层宽度不同。</p>
+<details class="ov-extra"><summary>源码 · 低秩适配与梯度累积</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/vla-scripts/finetune.py#L173-L181">finetune.py · L173–181</a></div><pre class="ovcode"><code><span data-ln="173">    if cfg.use_lora:</span>
 <span data-ln="174">        lora_config = LoraConfig(</span>
 <span data-ln="175">            r=cfg.lora_rank,</span>
@@ -466,18 +546,26 @@
 <span data-ln="316">                optimizer.step()</span>
 <span data-ln="317">                optimizer.zero_grad()</span></code></pre>
 <p>finetune.py 另走适配器路径。配置目标为 all-linear，秩 32 时缩放参数 alpha 取 16。包装后 AdamW 只收到允许更新的参数。每个小批损失先除以累积次数再反传，凑够一组才更新、清梯度。这样梯度相加对应小批损失的平均。</p>
-<p>表 1 固定批量 16。全量更新得 69.7±7.2%，显存共 163.3 GB，分在两卡上。仅末层方案 30.3%，冻结视觉 47.0%，夹层 62.1%。秩 32 的 LoRA 用 59.7 GB 得 68.2±7.5%，秩 64 用 60.5 GB 得 68.2±7.8%。小样本里加倍秩没有提高均值。单张 A100 适配约需 10–15 小时。</p>
+</details>
+
+<div class="table-wrap ov-data" tabindex="0"><table><caption>微调开销与得分率 ± 标准误（表 1，* 表示两卡分摊）</caption><thead><tr><th scope="col">策略</th><th scope="col">得分率</th><th scope="col">可训练参数（百万）</th><th scope="col">显存</th></tr></thead><tbody><tr><td>全量</td><td>69.7 ± 7.2 %</td><td>7,188.1</td><td>163.3 GB*</td></tr><tr><td>仅末层与嵌入</td><td>30.3 ± 6.1 %</td><td>465.1</td><td>51.4 GB</td></tr><tr><td>冻结视觉</td><td>47.0 ± 6.9 %</td><td>6,760.4</td><td>156.2 GB*</td></tr><tr><td>夹层</td><td>62.1 ± 7.9 %</td><td>914.2</td><td>64.0 GB</td></tr><tr><td>LoRA 秩 32</td><td>68.2 ± 7.5%</td><td>97.6</td><td>59.7 GB</td></tr><tr><td>LoRA 秩 64</td><td>68.2 ± 7.8%</td><td>195.2</td><td>60.5 GB</td></tr></tbody></table></div>
+<p>每批固定用 16 个样本。全量更新得 69.7±7.2%，显存共 163.3 GB，分在两卡上。仅末层方案 30.3%，冻结视觉 47.0%，夹层 62.1%。秩 32 的 LoRA 用 59.7 GB 得 68.2±7.5%，秩 64 用 60.5 GB 得 68.2±7.8%。小样本里加倍秩没有提高均值。单张 A100 适配约需 10–15 小时。</p>
 <h4 id="speed">5.4 为什么 8 位反而输给 4 位</h4>
+<p>即便只修改很小一部分参数，部署时仍要读取整套权重。量化是给每个权重分配更少的位来记录近似值。它和把动作分格发生在不同的地方：这里改变的是网络内部如何存数字，发给机械臂的依旧是七维命令。若较粗的数值扰动了选择，抓取会受损。另一种可能是精度没造成多大影响，但计算慢了，动作到达时机变了。</p>
 <figure class="paper-fig" id="fig6"><div class="imgs one"><a href="openvla/fig/inference_speed.png"><img src="openvla/fig/inference_speed.png" alt="横向换 GPU，纵轴是每秒生成的完整动作数。浅蓝、深蓝、绿分别为 bfl"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#S5.F6">原文图 6</a>。怎么看？</b>横向换 GPU，纵轴是每秒生成的完整动作数。浅蓝、深蓝、绿分别为 bfloat16、8 位和 4 位。黑桃表示拆到两张卡，N/A 表示缺测。在 A5000 一组里，深蓝柱明显最低。</figcaption></figure>
+<div class="table-wrap ov-data" tabindex="0"><table><caption>非阻塞控制下的精度与得分率 ± 标准误（表 2）</caption><thead><tr><th scope="col">权重精度</th><th scope="col">得分率</th><th scope="col">显存</th></tr></thead><tbody><tr><td>bfloat16</td><td>71.3 ± 4.8%</td><td>16.8 GB</td></tr><tr><td>int8</td><td>58.1 ± 5.1%</td><td>10.2 GB</td></tr><tr><td>int4</td><td>71.9 ± 4.7%</td><td>7.0 GB</td></tr></tbody></table></div>
 <p>降低权重位数可以少搬数据，但多了量化相关运算。表 2 和表 5 在八项 Bridge 任务各做十次。bfloat16 用 16.8 GB，得 71.3±4.8%。8 位降到 10.2 GB，得 58.1±5.1%。4 位用 7.0 GB，得 71.9±4.7%。推算 4 位相对该表基线省下 (16.8−7)/16.8≈58.3% 显存。</p>
 <p>采集示范时，非阻塞控制器允许上一动作还在执行时收到新命令。5 Hz 意味着每 200 毫秒更新一次。A5000 的 8 位只有 1.2 Hz，推算约 833 毫秒才更新一次，4 位的 3 Hz 则约为 333 毫秒。夹爪经过目标时，旧命令可能仍在生效。附录 D 用阻塞控制检验这个解释。</p>
-<div class="note-warn">脚注 4 限定了 §5.3 和 §5.4 的实验对象。它们使用 Octo 的较小混合数据与单 SigLIP 网络。表 1 的显存和表 2 的成功率都不能直接当作发布版双视觉模型的实测结果。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S5">回到原文 ↗</a></p></section>
+<div class="note-warn">脚注 4 限定了 §5.3 和 §5.4 的实验对象。它们使用 Octo 的较小混合数据与单 SigLIP 网络。表 1 的显存和表 2 的成功率都不能直接当作发布版双视觉模型的实测结果。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S5">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-6">6 局限｜照片相同，正确动作可能相反</h3><div class="note-ask">如果夹爪停在杯口附近，一张照片怎么区分它正在下降，还是刚抓空准备抬起？</div><div class="note-pre">若不同历史产生近似相同的观测，而下一步动作不同，单帧策略就缺少判别依据。即使视觉网络足够大，也无法从完全相同的输入确定隐藏的运动方向。</div>
+<p>回到茄子。第一次尝试抓空后，只要新照片能看见茄子还留在桌上，策略就有机会再试。作者在真机上观察到模型有时能从抓取不稳中恢复。可是如果夹爪挡住茄子，手里究竟有没有东西可能只在上一帧或夹爪传感器里看得出来。每步重新观察能纠正一部分错误，却没有赋予模型记忆。</p>
 <p>增加前几帧能提供方向，关节状态或夹爪反馈能帮助判断接触，多视角能减少遮挡。这些输入同时会改变序列长度、训练数据要求和时延。原文的单图接口把这笔开销留给后续工作。</p>
 <p>§3.5 报告 RTX 4090 上默认精度约每秒六条动作，载入约需 15 GB。推算每条约 167 毫秒，而 50 Hz 的 ALOHA 每 20 毫秒就要一条。一次预报一段动作能减少调用次数，却也会推迟按新图像纠错的机会。</p>
-<div class="note-warn">原文多数任务的可靠性仍低于 90%。要回答更大的语言骨干或继续混训图文是否值得，还需要控制其他条件的训练实验。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S6">回到原文 ↗</a></p></section>
+<div class="note-warn">原文多数任务的可靠性仍低于 90%。要回答更大的语言骨干或继续混训图文是否值得，还需要控制其他条件的训练实验。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#S6">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-a">附录 A｜97 万条轨迹怎样进入一个批次</h3><div class="note-ask">如果某个来源有大量近似重复的抓取轨迹，按文件数量抽样会不会挤掉罕见的场景？</div><div class="note-pre">混合权重决定抽样机会。一个数据源占了多少硬盘空间、贡献了多少轨迹、提供了多少训练样本，三者可以不同。</div>
-<p>表 3 列出 27 个来源。Bridge 占 13.3%，Fractal 与 Kuka 各 12.7%，DROID 初期为 10%。推算若每次抽样都按这份比例，2048 个样本里期望约有 272 个 Bridge 样本。它们可以来自重复访问的轨迹。</p>
+<details class="ov-extra"><summary>查看初期各数据源采样权重（表 3）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>初期各数据源采样权重（表 3）</caption><thead><tr><th scope="col">来源</th><th scope="col">权重</th></tr></thead><tbody><tr><td>Fractal </td><td>12.7%</td></tr><tr><td>Kuka </td><td>12.7%</td></tr><tr><td>Bridge</td><td>13.3%</td></tr><tr><td>Taco Play </td><td>3.0%</td></tr><tr><td>Jaco Play </td><td>0.4%</td></tr><tr><td>Berkeley Cable Routing </td><td>0.2%</td></tr><tr><td>Roboturk </td><td>2.3%</td></tr><tr><td>Viola </td><td>0.9%</td></tr><tr><td>Berkeley Autolab UR5 </td><td>1.2%</td></tr><tr><td>Toto </td><td>2.0%</td></tr><tr><td>Language Table </td><td>4.4%</td></tr><tr><td>Stanford Hydra Dataset </td><td>4.4%</td></tr><tr><td>Austin Buds Dataset </td><td>0.2%</td></tr><tr><td>NYU Franka Play Dataset </td><td>0.8%</td></tr><tr><td>Furniture Bench Dataset </td><td>2.4%</td></tr><tr><td>UCSD Kitchen Dataset </td><td>&lt;0.1%</td></tr><tr><td>Austin Sailor Dataset </td><td>2.2%</td></tr><tr><td>Austin Sirius Dataset </td><td>1.7%</td></tr><tr><td>DLR EDAN Shared Control </td><td>&lt;0.1%</td></tr><tr><td>IAMLab CMU Pickup Insert </td><td>0.9%</td></tr><tr><td>UTAustin Mutex </td><td>2.2%</td></tr><tr><td>Berkeley Fanuc Manipulation </td><td>0.7%</td></tr><tr><td>CMU Stretch </td><td>0.2%</td></tr><tr><td>BC-Z </td><td>7.5%</td></tr><tr><td>FMB Dataset </td><td>7.1%</td></tr><tr><td>DobbE </td><td>1.4%</td></tr><tr><td>DROID </td><td>10.0%</td></tr></tbody></table></div></details>
+<p>最初的训练混合来自 27 个数据源。Bridge 占 13.3%，Fractal 与 Kuka 各 12.7%，DROID 初期为 10%。推算若每次抽样都按这份比例，2048 个样本里期望约有 272 个 Bridge 样本。它们可以来自重复访问的轨迹。</p>
+<details class="ov-extra"><summary>源码 · 切换训练混合</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/conf/vla.py#L125-L136">vla.py · L125–136</a></div><pre class="ovcode"><code><span data-ln="125">@dataclass</span>
 <span data-ln="126">class Exp_DinoSigLIP_224px_OXE_Magic_Soup_Plus(Exp_SigLIP_224px_Bridge):</span>
 <span data-ln="127">    vla_id: str = &quot;prism-dinosiglip-224px+mx-oxe-magic-soup-plus&quot;</span>
@@ -490,20 +578,30 @@
 <span data-ln="134">    expected_world_size: int = 64</span>
 <span data-ln="135">    global_batch_size: int = 2048</span>
 <span data-ln="136">    per_device_batch_size: int = 32</span></code></pre>
+</details>
 <p>DROID 的训练词元准确率一直较低。作者在训练的最后约三分之一停用它，再给剩下的数据重新分配权重。假设按比例重分，推算 Bridge 变为 13.3%÷0.9≈14.78%。源码注释把第一阶段约写作 70%，当前生效的是后阶段的 plus_minus，前阶段被注释掉。</p>
-<div class="note-warn">默认配置只选一种混合。要重建训练历史，还需自行安排换阶段与续训。低准确率也可能来自场景更复杂，无法据此判定这些数据没有价值。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A1">回到原文 ↗</a></p></section>
+<div class="note-warn">默认配置只选一种混合。要重建训练历史，还需自行安排换阶段与续训。低准确率也可能来自场景更复杂，无法据此判定这些数据没有价值。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A1">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-b">附录 B｜同样叫“成功”，三套实验怎样给分</h3><div class="note-ask">如果夹爪找对了物体却没有放稳，或者只扫走了三件物体中的一件，成绩表怎样记录？</div><div class="note-pre">先确定每次试验最多几分，再把实际得分除以可得总分。分布外（OOD）指测试时改变了训练中不常见的条件，具体改变要逐项核对。</div>
+<p><b>水槽里的五种变化。</b>换纸制的锅、增加杂物，主要看外观变化时能否继续定位。改变起始位置或盘子的高度，会迫使手走另一条路径。把目标换成细小的 AAA 电池，抓取容差也变了。把目标换成训练场景里没出现过的白胶带，首先得认出新东西。最后让红瓶和茄子同时在场，同一组五种初始状态分别指定两件物品，才把“按指令选择”从“碰巧抓到”里分离出来。</p>
+<p>半分的含义随任务变化。举起茄子时碰到茄子即可得半分；把胡萝卜放到改变高度的盘子上，要抓住胡萝卜并让它碰到盘子；叠杯子则要用蓝杯碰到粉杯。三项语言选择任务只要向正确目标移动就能得到半分。</p>
 <figure class="paper-fig" id="fig7"><div class="imgs one"><a href="openvla/fig/bridge_tasks_vertical.png"><img src="openvla/fig/bridge_tasks_vertical.png" alt="按底色从上往下看视觉、运动、物理、语义和语言五组。每项左右对读初末状态。"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F7">原文图 7</a>。怎么看？</b>按底色从上往下看视觉、运动、物理、语义和语言五组。每项左右对读初末状态。最下面两种目标共处同一画面，交换指令就能测试模型有没有听懂。</figcaption></figure>
 <figure class="paper-fig" id="fig8"><div class="imgs one"><a href="openvla/fig/original_bridge_tasks.png"><img src="openvla/fig/original_bridge_tasks.png" alt="对照原始水槽示范里的夹爪起点。训练时常悬在目标上方，图 7 的 17 项"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F8">原文图 8</a>。怎么看？</b>对照原始水槽示范里的夹爪起点。训练时常悬在目标上方，图 7 的 17 项里只有简单版茄子任务保留了这个便利条件。</figcaption></figure>
+<details class="ov-extra"><summary>查看水槽 17 项得分与均值 ± 标准误（表 4）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>水槽 17 项得分与均值 ± 标准误（表 4）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">RT-1-X</th><th scope="col">Octo</th><th scope="col">RT-2-X</th><th scope="col">OpenVLA</th></tr></thead><tbody><tr><td>茄子入锅（手在上方）</td><td>10</td><td>1</td><td>5</td><td>7</td><td>10</td></tr><tr><td>茄子入锅</td><td>10</td><td>0</td><td>1</td><td>5</td><td>10</td></tr><tr><td>杯子移进水槽</td><td>10</td><td>1</td><td>1</td><td>0</td><td>7</td></tr><tr><td>茄子入锅（杂物）</td><td>10</td><td>1</td><td>3.5</td><td>6</td><td>7.5</td></tr><tr><td>玉米放上粉盘</td><td>10</td><td>1</td><td>4</td><td>8</td><td>9</td></tr><tr><td>举起茄子</td><td>10</td><td>3</td><td>0.5</td><td>6.5</td><td>7.5</td></tr><tr><td>胡萝卜上盘（变高）</td><td>10</td><td>2</td><td>1</td><td>4.5</td><td>4.5</td></tr><tr><td>胡萝卜上盘</td><td>10</td><td>1</td><td>0</td><td>1</td><td>8</td></tr><tr><td>扶正锅</td><td>10</td><td>2</td><td>6</td><td>5</td><td>8</td></tr><tr><td>举起 AAA 电池</td><td>10</td><td>0</td><td>0</td><td>2</td><td>7</td></tr><tr><td>骷髅玩具放入沥水架</td><td>10</td><td>1</td><td>0</td><td>5</td><td>5</td></tr><tr><td>举起白胶带</td><td>10</td><td>3</td><td>0</td><td>0</td><td>1</td></tr><tr><td>取出紫葡萄</td><td>10</td><td>6</td><td>0</td><td>5</td><td>4</td></tr><tr><td>蓝杯叠上粉杯</td><td>10</td><td>0.5</td><td>0</td><td>5.5</td><td>4.5</td></tr><tr><td>茄子或红瓶入锅</td><td>10</td><td>2.5</td><td>4</td><td>8.5</td><td>7.5</td></tr><tr><td>举起奶酪或红椒</td><td>10</td><td>1.5</td><td>2.5</td><td>8.5</td><td>10</td></tr><tr><td>蓝杯或粉杯上盘</td><td>10</td><td>5</td><td>5.5</td><td>8.5</td><td>9.5</td></tr><tr><td>平均得分率</td><td>—</td><td>18.5±2.7%</td><td>20.0±2.6%</td><td>50.6±3.5%</td><td>70.6±3.2%</td></tr></tbody></table></div></details>
 <p>把起点挪开后，模型得先水平靠近再下降。表 4 的“杯子从台面放进水槽”里，RT‑2‑X 得 0/10，OpenVLA 得 7/10。但在加入杂物的茄子任务，OpenVLA 得的是 7.5/10。小数来自部分得分。量化实验的表 5 只抽了八项，不能把它与完整十七项直接相减。</p>
 <figure class="paper-fig" id="fig9"><div class="imgs one"><a href="openvla/fig/rt1_robot_tasks.jpeg"><img src="openvla/fig/rt1_robot_tasks.jpeg" alt="按任务名对照熟悉条件与新目标、新关系。把可乐罐移向指定人物照片，还要求把"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F9">原文图 9</a>。怎么看？</b>按任务名对照熟悉条件与新目标、新关系。把可乐罐移向指定人物照片，还要求把人名与画面对应起来。</figcaption></figure>
+<details class="ov-extra"><summary>查看Google 机器人 12 项得分与均值 ± 标准误（表 6）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>Google 机器人 12 项得分与均值 ± 标准误（表 6）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">RT-1-X</th><th scope="col">Octo</th><th scope="col">RT-2-X</th><th scope="col">OpenVLA</th></tr></thead><tbody><tr><td>拿可乐</td><td>5</td><td>5</td><td>1</td><td>5</td><td>5</td></tr><tr><td>苹果移近绿罐</td><td>5</td><td>3</td><td>3</td><td>3</td><td>5</td></tr><tr><td>蓝薯片袋移近苹果</td><td>5</td><td>0</td><td>3</td><td>4</td><td>5</td></tr><tr><td>立起可乐</td><td>5</td><td>0</td><td>0</td><td>4</td><td>4</td></tr><tr><td>开中间抽屉</td><td>5</td><td>0</td><td>4</td><td>2</td><td>3</td></tr><tr><td>橙子移近棕薯片袋</td><td>5</td><td>1</td><td>2</td><td>5</td><td>5</td></tr><tr><td>拿百事可乐</td><td>5</td><td>3</td><td>0</td><td>5</td><td>4</td></tr><tr><td>拿香蕉</td><td>5</td><td>5</td><td>3</td><td>5</td><td>5</td></tr><tr><td>拿绿杯</td><td>5</td><td>1</td><td>0</td><td>5</td><td>5</td></tr><tr><td>苹果上盘</td><td>5</td><td>0</td><td>0</td><td>4</td><td>4</td></tr><tr><td>香蕉入锅</td><td>5</td><td>0</td><td>0</td><td>2</td><td>4</td></tr><tr><td>可乐移近指定人像</td><td>5</td><td>2</td><td>0</td><td>3</td><td>2</td></tr><tr><td>平均成功率</td><td>—</td><td>33.3±6.1%</td><td>26.7±5.8%</td><td>78.3±5.4%</td><td>85.0±4.6%</td></tr></tbody></table></div></details>
 <p>Google 机器人有五项熟悉任务和七项分布外任务。表 6 中两模型的分布外总分都是 29/35，但香蕉入锅是 4 比 2，靠近指定人物照片则为 2 比 3（OpenVLA 在前）。相同均值掩盖了不同错误。</p>
+<p><b>换工作台之后。</b>胡萝卜入碗和倒玉米各有 50 条示范，只计完整成功。扶正锅只有 10 条示范，抓住却没扶正可以得半分，想拿满分还要松手。移物入盘、推倒指定物品和盖毛巾分别有 150、70、45 条示范。前两项第一次碰对物体但没完成给半分。盖毛巾则以毛巾先碰到谁为准，最后只需盖住目标顶面的一部分就算完成。扫桌另用 70 条示范。</p>
 <figure class="paper-fig" id="fig10"><div class="imgs one"><a href="openvla/fig/franka_tabletop_tasks.png"><img src="openvla/fig/franka_tabletop_tasks.png" alt="左列沿用训练条件，右列更换桌布、目标或干扰物。上三行指令固定，下三行需要"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F10">原文图 10</a>。怎么看？</b>左列沿用训练条件，右列更换桌布、目标或干扰物。上三行指令固定，下三行需要听指令选物。</figcaption></figure>
 <figure class="paper-fig" id="fig11"><div class="imgs one"><a href="openvla/fig/droid_wipe_task.jpeg"><img src="openvla/fig/droid_wipe_task.jpeg" alt="比较左边常规扫桌与右边加入干扰物的布置。评价时数扫进簸箕的小物体，单看是"></a></div><figcaption><b><a href="https://arxiv.org/html/2406.09246v3#A2.F11">原文图 11</a>。怎么看？</b>比较左边常规扫桌与右边加入干扰物的布置。评价时数扫进簸箕的小物体，单看是否拿起刷子无法判分。</figcaption></figure>
-<p>扫进三件给 2 分，一两件给 1 分，一件也没扫进给 0 分。18 次常规加 12 次干扰试验，满分 60。推算 OpenVLA 得 35/60≈58.3%。桌面部分另有 99 次，表 7 给出 67.2%。按每次归一后等权，推算 (99×67.2%＋30×58.3%)/129≈65.1%，与图 5 的 63.8% 有差异。完整 Diffusion Policy 同法得到约 45.4%，图中为 43.4%。原文未交代能消除差异的汇总细节。</p>
-<p>表 8 再缩小到胡萝卜入碗和按指令移物入盘，分别用 50、150 条示范。推算测试量是 10＋5＋12＋6＝33。秩 32 在两种入碗条件都得 60%，在两种移物条件都得 75%，合计 (15×0.6＋18×0.75)/33≈68.2%，可复核表 1。</p>
-<div class="note-warn">表 8 和表 7 的任务名有重叠，模型版本与试验范围却不同。把 33 次适配器试验写成全套 129 次，会夸大证据范围。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A2">回到原文 ↗</a></p></section>
+<details class="ov-extra"><summary>查看七项适配成绩与平台均值 ± 标准误（表 7）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>七项适配成绩与平台均值 ± 标准误（表 7）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">扩散策略</th><th scope="col">对齐接口</th><th scope="col">Octo</th><th scope="col">跳过机器人预训练</th><th scope="col">OpenVLA</th></tr></thead><tbody><tr><td>入碗 · 常规</td><td>10</td><td>90.0%</td><td>80.0%</td><td>40.0%</td><td>70.0%</td><td>70.0%</td></tr><tr><td>入碗 · 变化</td><td>5</td><td>20.0%</td><td>0.0%</td><td>20.0%</td><td>0.0%</td><td>40.0%</td></tr><tr><td>倒玉米 · 常规</td><td>10</td><td>100.0%</td><td>90.0%</td><td>0.0%</td><td>10.0%</td><td>50.0%</td></tr><tr><td>倒玉米 · 变化</td><td>5</td><td>80.0%</td><td>60.0%</td><td>0.0%</td><td>20.0%</td><td>60.0%</td></tr><tr><td>扶锅 · 常规</td><td>10</td><td>100.0%</td><td>85.0%</td><td>40.0%</td><td>85.0%</td><td>100.0%</td></tr><tr><td>扶锅 · 变化</td><td>5</td><td>50.0%</td><td>20.0%</td><td>0.0%</td><td>40.0%</td><td>80.0%</td></tr><tr><td>移物 · 常规</td><td>12</td><td>25.0%</td><td>25.0%</td><td>41.7%</td><td>8.3%</td><td>75.0%</td></tr><tr><td>移物 · 变化</td><td>6</td><td>8.3%</td><td>33.3%</td><td>8.3%</td><td>33.3%</td><td>58.3%</td></tr><tr><td>推倒 · 常规</td><td>12</td><td>33.3%</td><td>25.0%</td><td>83.3%</td><td>75.0%</td><td>75.0%</td></tr><tr><td>推倒 · 变化</td><td>6</td><td>16.7%</td><td>16.7%</td><td>33.3%</td><td>58.3%</td><td>83.3%</td></tr><tr><td>盖毛巾 · 常规</td><td>12</td><td>16.7%</td><td>20.8%</td><td>91.7%</td><td>41.7%</td><td>50.0%</td></tr><tr><td>盖毛巾 · 变化</td><td>6</td><td>16.7%</td><td>33.3%</td><td>91.7%</td><td>50.0%</td><td>50.0%</td></tr><tr><td>桌面均值</td><td>—</td><td>48.5±4.9%</td><td>43.4±4.7%</td><td>43.4±4.4%</td><td>43.4±4.6%</td><td>67.2±4.0%</td></tr><tr><td>扫桌 · 常规</td><td>18</td><td>50.0%</td><td>27.8%</td><td>52.8%</td><td>25.0%</td><td>55.6%</td></tr><tr><td>扫桌 · 变化</td><td>12</td><td>12.5%</td><td>25.0%</td><td>16.7%</td><td>16.7%</td><td>62.5%</td></tr><tr><td>扫桌均值</td><td>—</td><td>35.0±8.0%</td><td>26.7±7.5%</td><td>38.3±8.5%</td><td>21.7±6.6%</td><td>58.3±7.2%</td></tr></tbody></table></div></details>
+<p><b id="score">从单次给分复算总平均。</b>以 OpenVLA 的移物入盘为例，熟悉条件下 12 次得 75%，换成未见物体后 6 次得 58.3%。推算对应 9 分和 3.5 分，合计 12.5/18≈69.4%。同样还原其余五项，依次得到入碗 9 分、倒玉米 8 分、扶锅 14 分、推倒 14 分、盖毛巾 9 分。合计 66.5/99≈67.2%。</p>
+<p>扫桌的 18 次常规试验满分 36，12 次干扰试验满分 24。推算 55.6% 和 62.5% 分别对应 20 分和 15 分，总计 35/60≈58.3%。若希望每次试验权重相同，先把扫桌得分除以二，再与桌面相加，得到 (66.5＋17.5)÷129≈65.1%。完整 Diffusion Policy 同法为 (48＋10.5)÷129≈45.3%。这回答的是另一个问题。图 5 的两个总柱则都能由直接累加原始分数复现。</p>
+<details class="ov-extra"><summary>查看不同微调策略逐项得分率（表 8，单位 %）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>不同微调策略逐项得分率（表 8，单位 %）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">全量</th><th scope="col">末层</th><th scope="col">冻结视觉</th><th scope="col">夹层</th><th scope="col">秩 32</th><th scope="col">秩 64</th></tr></thead><tbody><tr><td>入碗 · 常规</td><td>10</td><td>90.0</td><td>40.0</td><td>40.0</td><td>90.0</td><td>60.0</td><td>90.0</td></tr><tr><td>入碗 · 变化</td><td>5</td><td>40.0</td><td>0.0</td><td>40.0</td><td>0.0</td><td>60.0</td><td>40.0</td></tr><tr><td>移物 · 常规</td><td>12</td><td>79.2</td><td>33.3</td><td>50.0</td><td>75.0</td><td>75.0</td><td>62.5</td></tr><tr><td>移物 · 变化</td><td>6</td><td>41.7</td><td>33.3</td><td>58.3</td><td>41.7</td><td>75.0</td><td>66.7</td></tr><tr><td>平均 ± 标准误</td><td>—</td><td>69.7±7.2%</td><td>30.3±6.1%</td><td>47.0±6.9%</td><td>62.1±7.9%</td><td>68.2±7.5%</td><td>68.2±7.8%</td></tr></tbody></table></div></details>
+<p>参数高效微调只保留胡萝卜入碗和按指令移物入盘，分别用 50、150 条示范。推算测试量是 10＋5＋12＋6＝33。秩 32 在两种入碗条件都得 60%，在两种移物条件都得 75%，合计 (15×0.6＋18×0.75)/33≈68.2%，可复核表 1。</p>
+<div class="note-warn">表 8 和表 7 的任务名有重叠，模型版本与试验范围却不同。把 33 次适配器试验写成全套 129 次，会夸大证据范围。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A2">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-c">附录 C｜为什么对手总取第二候选</h3><div class="note-ask">某次预测让机械臂保持静止，下一张照片几乎不变。策略不断重复同一个输出时，问题可能从哪一条训练记录开始？</div><div class="note-pre">闭环会让预测改变下一次输入。若起始画面配上零动作，机器人照做后仍停在起始画面，就有机会反复选中零动作。</div>
+<details class="ov-extra"><summary>源码 · 同时切掉第一帧和第一步动作</summary>
 <div class="ovsrc"><a href="https://github.com/openvla/openvla/blob/c8f03f48af692657d3060c19588038c7220e9af9/prismatic/vla/datasets/rlds/oxe/transforms.py#L67-L75">transforms.py · L67–75</a></div><pre class="ovcode"><code><span data-ln="67">    for key in trajectory.keys():</span>
 <span data-ln="68">        if key == &quot;traj_metadata&quot;:</span>
 <span data-ln="69">            continue</span>
@@ -513,23 +611,30 @@
 <span data-ln="73">        else:</span>
 <span data-ln="74">            trajectory[key] = trajectory[key][1:]</span>
 <span data-ln="75"></span></code></pre>
+</details>
 <p>原始 Bridge 每段开头都记了一次全零动作。转换函数跳过轨迹元信息，对观察的各子项与其他时间序列一起从索引 1 开始切。这样去掉首个过渡又保留图像与动作的配对。只切动作会把下一帧的答案配到当前帧。</p>
 <p>RT‑2‑X 无法用处理后的数据重新训练。作者沿用 Open X-Embodiment 的办法，在 Bridge 固定查询第二候选，绕过常出现的零动作。先问第一候选、遇零再问一次的动态办法表现更差。作者推测额外等待打断了运动。</p>
-<div class="note-warn">这是 Bridge 特定的基线查询策略。两边初始条件虽配对，数据清洗与推理接口仍有差异，20 个百分点的领先无法全归给架构。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A3">回到原文 ↗</a></p></section>
+<div class="note-warn">这是 Bridge 特定的基线查询策略。两边初始条件虽配对，数据清洗与推理接口仍有差异，20 个百分点的领先无法全归给架构。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A3">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-d">附录 D｜逐个改变条件，哪些解释还能成立？</h3><div class="note-ask">双视觉、更多训练数据、更快的控制循环同时出现。要知道哪一项有用，应该先固定哪些条件？</div><div class="note-pre">消融实验要沿相邻两列比较。若同时拿掉两种组件，只能量出组合变化。不同条件下的收益还可能相互影响。</div>
-<p><b>D.1 与 D.2，表 9。</b>同一组八项共 80 次，完整模型为 76.3±4.8%。保留双视觉、仅用 Bridge 后为 45.6±5.6%。再移除 DINOv2 得 40.6±5.5%。推算两次分别下降 30.7 和 5.0 个百分点。语言二选一却从 7.5 分变成 8 分再变成 7 分，说明平均收益分布不均。</p>
+<p><b>训练数据和第二个视觉网络，各自贡献多少？</b>同一组八项共 80 次，完整模型为 76.3±4.8%。保留双视觉、仅用 Bridge 后为 45.6±5.6%。再移除 DINOv2 得 40.6±5.5%。推算两次分别下降 30.7 和 5.0 个百分点。语言二选一却从 7.5 分变成 8 分再变成 7 分，说明平均收益分布不均。</p>
+<details class="ov-extra"><summary>查看训练数据和视觉网络消融得分（表 9）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>训练数据和视觉网络消融得分（表 9）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">完整</th><th scope="col">只用 Bridge</th><th scope="col">只用 Bridge 且单视觉</th></tr></thead><tbody><tr><td>茄子入锅（手在上方）</td><td>10</td><td>10</td><td>8</td><td>8</td></tr><tr><td>茄子入锅</td><td>10</td><td>10</td><td>2</td><td>3</td></tr><tr><td>杯子移进水槽</td><td>10</td><td>7</td><td>4</td><td>2</td></tr><tr><td>举起茄子</td><td>10</td><td>7.5</td><td>5.5</td><td>6.5</td></tr><tr><td>胡萝卜上盘</td><td>10</td><td>8</td><td>4</td><td>1</td></tr><tr><td>举起 AAA 电池</td><td>10</td><td>7</td><td>2</td><td>2</td></tr><tr><td>取出紫葡萄</td><td>10</td><td>4</td><td>3</td><td>3</td></tr><tr><td>茄子或红瓶入锅</td><td>10</td><td>7.5</td><td>8</td><td>7</td></tr><tr><td>平均得分率</td><td>—</td><td>76.3 ± 4.8%</td><td>45.6 ± 5.6%</td><td>40.6 ± 5.5%</td></tr></tbody></table></div></details>
 <p>第二次比较只有 Bridge 训练数据，缺少在完整混合上仅移除 DINOv2 的配对列。因而无法断言最终发布模型也恰好从第二路视觉获得五个百分点。</p>
-<p><b>D.3，表 10。</b>SigLIP 组冻结与更新视觉时，前两项单物体平均是 85% 与 95%，五项语言任务是 30% 与 55%。LLaVA 复现版冻结视觉时前两项只有 25%，行为不稳定，后续语言任务停止。表注另报跨模型汇总 46.7% 与 80.0%，缺测行不能当成实测零分。</p>
-<p><b>D.4，表 11。</b>让控制器等上一条执行完再发下一条，把不同推理速度对运动中途更新的影响减小。每种精度仍做 80 次。按 bfloat16、8 位、4 位依次为 70.0±5.1%、74.4±4.9%、68.8±5.2%。8 位的明显劣势消失，支持时序解释。</p>
-<div class="note-warn">阻塞控制改变了各策略与物理系统交互的方式。它能帮助诊断非阻塞控制下的退化，却没有证明各种精度对每张图都输出相同动作。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A4">回到原文 ↗</a></p></section>
+<p><b>已经会认物体的视觉网络还要不要继续训练？</b>用单一 SigLIP 视觉网络，比较固定视觉权重和允许视觉权重更新两种训练。把茄子放进锅和把玉米放上盘这两项单物体任务的平均得分率分别是 85% 与 95%，五项语言任务是 30% 与 55%。LLaVA 复现版冻结视觉时前两项只有 25%，行为不稳定，后续语言任务停止。表注另报跨模型汇总 46.7% 与 80.0%，缺测行不能当成实测零分。</p>
+<details class="ov-extra"><summary>查看冻结和更新视觉网络的得分（表 10，组均值为 %）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>冻结和更新视觉网络的得分（表 10，组均值为 %）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">SigLIP 冻结</th><th scope="col">SigLIP 更新</th><th scope="col">LLaVA 冻结</th><th scope="col">LLaVA 更新</th></tr></thead><tbody><tr><td>茄子入锅</td><td>10</td><td>7</td><td>10</td><td>5</td><td>9</td></tr><tr><td>玉米上盘</td><td>10</td><td>10</td><td>9</td><td>0</td><td>9</td></tr><tr><td>单物体均值</td><td>—</td><td>85</td><td>95</td><td>25</td><td>90</td></tr><tr><td>茄子或红瓶</td><td>4</td><td>2</td><td>4</td><td>–</td><td>3</td></tr><tr><td>蓝杯或粉杯</td><td>4</td><td>0</td><td>0</td><td>–</td><td>0</td></tr><tr><td>奶酪或红椒</td><td>4</td><td>0</td><td>3</td><td>–</td><td>2</td></tr><tr><td>草莓或青柠</td><td>4</td><td>1</td><td>0</td><td>–</td><td>3</td></tr><tr><td>寿司或葡萄</td><td>4</td><td>3</td><td>4</td><td>–</td><td>3</td></tr><tr><td>语言任务均值</td><td>—</td><td>30</td><td>55</td><td>–</td><td>55</td></tr></tbody></table></div></details>
+<p><b>怎样分开数值精度和控制时机的影响？</b>让控制器等上一条执行完再发下一条，把不同推理速度对运动中途更新的影响减小。每种精度仍做 80 次。按 bfloat16、8 位、4 位依次为 70.0±5.1%、74.4±4.9%、68.8±5.2%。8 位的明显劣势消失，支持时序解释。</p>
+<details class="ov-extra"><summary>查看非阻塞控制逐项得分与均值 ± 标准误（表 5）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>非阻塞控制逐项得分与均值 ± 标准误（表 5）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">bfloat16</th><th scope="col">8 位</th><th scope="col">4 位</th></tr></thead><tbody><tr><td>茄子入锅（手在上方）</td><td>10</td><td>9</td><td>7</td><td>9</td></tr><tr><td>茄子入锅</td><td>10</td><td>7</td><td>7</td><td>7</td></tr><tr><td>杯子移进水槽</td><td>10</td><td>5</td><td>3</td><td>7</td></tr><tr><td>举起茄子</td><td>10</td><td>6</td><td>4</td><td>7.5</td></tr><tr><td>胡萝卜上盘</td><td>10</td><td>6</td><td>5</td><td>7</td></tr><tr><td>举起 AAA 电池</td><td>10</td><td>7</td><td>5</td><td>3</td></tr><tr><td>取出紫葡萄</td><td>10</td><td>8</td><td>8</td><td>9</td></tr><tr><td>茄子或红瓶入锅</td><td>10</td><td>9</td><td>7.5</td><td>8</td></tr><tr><td>平均得分率</td><td>—</td><td>71.3 ± 4.8%</td><td>58.1 ± 5.1%</td><td>71.9 ± 4.7%</td></tr></tbody></table></div></details>
+<details class="ov-extra"><summary>查看阻塞控制逐项得分与均值 ± 标准误（表 11）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>阻塞控制逐项得分与均值 ± 标准误（表 11）</caption><thead><tr><th scope="col">任务</th><th scope="col">次数</th><th scope="col">bfloat16</th><th scope="col">8 位</th><th scope="col">4 位</th></tr></thead><tbody><tr><td>茄子入锅（手在上方）</td><td>10</td><td>10</td><td>10</td><td>10</td></tr><tr><td>茄子入锅</td><td>10</td><td>9</td><td>10</td><td>10</td></tr><tr><td>杯子移进水槽</td><td>10</td><td>5</td><td>5</td><td>3</td></tr><tr><td>举起茄子</td><td>10</td><td>8</td><td>7</td><td>7.5</td></tr><tr><td>胡萝卜上盘</td><td>10</td><td>10</td><td>10</td><td>10</td></tr><tr><td>举起 AAA 电池</td><td>10</td><td>3</td><td>6</td><td>4</td></tr><tr><td>取出紫葡萄</td><td>10</td><td>2</td><td>2</td><td>2</td></tr><tr><td>茄子或红瓶入锅</td><td>10</td><td>9</td><td>9.5</td><td>8.5</td></tr><tr><td>平均得分率</td><td>—</td><td>70.0 ± 5.1%</td><td>74.4 ± 4.9%</td><td>68.8 ± 5.2%</td></tr></tbody></table></div></details>
+<div class="note-warn">阻塞控制改变了各策略与物理系统交互的方式。它能帮助诊断非阻塞控制下的退化，却没有证明各种精度对每张图都输出相同动作。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A4">论文出处 ↗</a></p></section>
 <section class="note"><h3 id="n-e">附录 E｜真机经验带到仿真，还剩多少优势？</h3><div class="note-ask">仿真相机、物体纹理和动作规律都换了。怎样让其他研究者在相同环境里复查适配能力？</div><div class="note-pre">LIBERO 把变化拆成空间关系、目标物体、任务目标和长程组合四套任务。每套十项，每项原有五十条示范。各套分别训练，测试环境沿用官方初始配置。</div>
+<p>四套任务分别改变什么？Spatial 要根据相对位置分辨目标，Object 改变要操作的物品，Goal 在类似环境中改变需要达成的结果，Long 要依次完成多个子目标。最后一套即使第一步选对了物体，后面任何一次放置失败也可能让整段任务失败。</p>
 <p>作者把示范重新渲染到 256×256，避免直接放大 128 像素图像造成模糊。训练和测试的第三人称图都旋转 180 度，所有方法都不用腕部相机。清除近零动作后，又按仿真成功条件过滤失败示范。四套依次去掉 68、46、72、121 条，推算分别剩 432、454、428、379 条。</p>
 <p>每套每个随机种子评估 500 次，三个种子共 1500 次。表 12 中秩 32 的 OpenVLA 在 Spatial、Object、Goal、Long 分别得 84.7±0.9%、88.4±0.8%、79.2±1.0%、53.7±1.3%。推算四项等权均值为 76.5%，论文报告标准误 0.6 个百分点。</p>
+<details class="ov-extra"><summary>查看仿真成功率 ± 标准误及名次（表 12）</summary><div class="table-wrap ov-data" tabindex="0"><table><caption>仿真成功率 ± 标准误及名次（表 12）</caption><thead><tr><th scope="col">方法</th><th scope="col">空间</th><th scope="col">物体</th><th scope="col">目标</th><th scope="col">长程</th><th scope="col">平均</th></tr></thead><tbody><tr><td>扩散策略</td><td>78.3 ± 1.1% · 3</td><td>92.5 ± 0.7% · 1</td><td>68.3 ± 1.2% · 3</td><td>50.5 ± 1.3% · 3</td><td>72.4 ± 0.7% · 2.5</td></tr><tr><td>Octo</td><td>78.9 ± 1.0% · 2</td><td>85.7 ± 0.9% · 3</td><td>84.6 ± 0.9% · 1</td><td>51.1 ± 1.3% · 2</td><td>75.1 ± 0.6% · 2</td></tr><tr><td>OpenVLA</td><td>84.7 ± 0.9% · 1</td><td>88.4 ± 0.8% · 2</td><td>79.2 ± 1.0% · 2</td><td>53.7 ± 1.3% · 1</td><td>76.5 ± 0.6% · 1.5</td></tr></tbody></table></div></details>
 <p>Octo 平均 75.1±0.6%，在 Goal 以 84.6% 领先。Diffusion Policy 平均 72.4±0.7%，在 Object 以 92.5% 领先。OpenVLA 赢在空间和长程两组，但长程组仍有接近一半失败。</p>
-<div class="note-warn">仿真协议统一了数据处理与摄像头。这里测的是用仿真示范适配后的策略，不能直接推断真机模型第一次进入仿真的表现。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A5">回到原文 ↗</a></p></section>
-<section class="note"><h3 id="n-impact">后来怎么样了｜把七次串行选择改成并行预测</h3><div class="note-ask">第七个编号要等前六个都选完。如果需要更高频控制，能否让一次前向产生更多可用动作？</div><div class="note-pre">并行解码减少必须依次等待的计算轮数。动作分块则把输出范围扩到未来多个时刻。两者可以一起使用，也可以分开研究。</div>
+<div class="note-warn">仿真协议统一了数据处理与摄像头。这里测的是用仿真示范适配后的策略，不能直接推断真机模型第一次进入仿真的表现。</div><p class="note-links"><a href="https://arxiv.org/html/2406.09246v3#A5">论文出处 ↗</a></p></section>
+<section class="note"><h3 id="n-impact">后来怎么样了｜把七次串行选择改成并行预测</h3><div class="note-ask">原版每次要等七次选词才拿到一步动作。如果需要更高频控制，能否让一次前向产生更多可用动作？</div><div class="note-pre">并行解码减少必须依次等待的计算轮数。动作分块则把输出范围扩到未来多个时刻。两者可以一起使用，也可以分开研究。</div>
 <p>后续 <a href="https://arxiv.org/abs/2502.19645">OpenVLA-OFT</a> 把并行解码、动作分块和连续动作回归组合起来，直接按预测与目标的绝对距离训练。作者报告 LIBERO 四套均值从 76.5% 提升到 97.1%，动作生成吞吐提高 26 倍。回看第 3 节，这同时改变了输出精度、每次生成的时间跨度和等待次数。</p>
-<div class="note-warn">吞吐按单位时间生成多少动作计算。一次生成一整段动作，并不意味着机械臂也按同样倍数更频繁地看到了新画面。</div><p class="note-links"><a href="https://arxiv.org/abs/2502.19645">回到原文 ↗</a></p></section>
+<div class="note-warn">吞吐按单位时间生成多少动作计算。一次生成一整段动作，并不意味着机械臂也按同样倍数更频繁地看到了新画面。</div><p class="note-links"><a href="https://arxiv.org/abs/2502.19645">论文出处 ↗</a></p></section>
 </div>
 <h2 id="authors">作者</h2>
 <div class="author-cards"><div class="author-card"><b>Moo Jin Kim、Karl Pertsch、Siddharth Karamcheti</b><div class="aff">共同贡献，论文列为通信联系人</div>三人均署名 Stanford，Pertsch 另署 UC Berkeley，Karamcheti 另署 Toyota Research Institute。Moo Jin Kim 与 Chelsea Finn、Percy Liang 共同署名后续 <a href="https://arxiv.org/abs/2502.19645">OFT 论文</a>。</div>
